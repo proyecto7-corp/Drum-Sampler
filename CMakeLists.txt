@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(PadForge VERSION 0.1.0 LANGUAGES C CXX)
+project(PadForge VERSION 1.0.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -14,11 +14,11 @@ else()
 endif()
 
 juce_add_plugin(PadForge
-    COMPANY_NAME "PadForge"
+    COMPANY_NAME "Sample Drum"
     PLUGIN_MANUFACTURER_CODE Pdfg
     PLUGIN_CODE Pf01
     FORMATS VST3
-    PRODUCT_NAME "PadForge"
+    PRODUCT_NAME "Sample Drum"
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
     VST3_CATEGORIES Instrument Sampler Drum

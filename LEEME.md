@@ -1,4 +1,4 @@
-# PadForge 0.1: sampler de percusión VST3 (64 pads)
+# Sample Drum 1.0: sampler de percusión VST3 (64 pads)
 
 ## Cómo obtener el plugin para Windows o Mac sin instalar nada
 
@@ -7,7 +7,7 @@
    La carpeta `.github` está oculta en Mac y a veces no se sube. Si falta, usa
    "Add file > Create new file", escribe `.github/workflows/build.yml` y pega su contenido.
 3. Abre la pestaña **Actions**, elige "Compilar VST3" y pulsa "Run workflow".
-4. Cuando termine en verde, descarga `PadForge-Windows` o `PadForge-macOS` (sección Artifacts).
+4. Cuando termine en verde, descarga `SampleDrum-Windows` o `SampleDrum-macOS` (sección Artifacts).
 
 ## Compilar en tu PC
 
@@ -20,9 +20,9 @@ El plugin queda en `build/PadForge_artefacts/Release/VST3/`.
 
 ## Instalar
 
-- Windows: copia `PadForge.vst3` a `C:\Program Files\Common Files\VST3\`
+- Windows: copia `Sample Drum.vst3` a `C:\Program Files\Common Files\VST3\`
 - Mac: cópialo a `~/Library/Audio/Plug-Ins/VST3/`. Al no estar notarizado, si macOS lo
-  bloquea, ejecuta: `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/PadForge.vst3`
+  bloquea, ejecuta: `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/Sample Drum.vst3`
 
 Después reescanea los plugins en tu DAW.
 
@@ -61,6 +61,18 @@ Después reescanea los plugins en tu DAW.
   en tu controlador. Si otro pad ya la usaba, intercambian las notas.
 - **Velocity por capa**: fija el rango de cada capa o pulsa "Repartir". Un golpe solo dispara las capas
   cuyo rango lo incluye. Al hacer clic en un pad, más arriba suena más fuerte.
+
+## Novedades de Sample Drum 1.0
+
+- Clic derecho en un pad > **Renombrar pad**, o clic en el nombre bajo las perillas.
+- Bajo el nombre: color, detectar MIDI y nota (iconos; el nombre sale al pasar el mouse).
+- **Forma**: Attack y Decay (en "Max" no decae), con Gate y Reverse debajo.
+- Curva de volumen: un clic crea un punto, clic derecho lo borra. **Ctrl + doble clic** sobre la onda
+  restablece la curva y los marcadores S y E.
+- Efectos, en el orden en que procesan: EQ, Transient, Filter, Distortion, Compressor.
+  Las gráficas se mueven con el audio del pad seleccionado.
+- **Ctrl+Z** deshace y **Ctrl+Y** (o Ctrl+Shift+Z) rehace. Si el DAW se queda con esas teclas,
+  usa las flechas de la barra superior.
 
 ## Limitaciones de esta versión
 

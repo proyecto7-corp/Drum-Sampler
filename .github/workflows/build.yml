@@ -22,7 +22,7 @@ jobs:
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: PadForge-${{ runner.os }}
+          name: SampleDrum-${{ runner.os }}
           path: build/PadForge_artefacts/Release/VST3/
       - name: Publicar descarga directa
         shell: bash
@@ -30,7 +30,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: build-${{ github.run_number }}
         run: |
-          zip="$PWD/PadForge-$RUNNER_OS.zip"
-          (cd build/PadForge_artefacts/Release/VST3 && cmake -E tar cf "$zip" --format=zip PadForge.vst3)
-          gh release create "$TAG" --title "PadForge $TAG" --notes "Descarga PadForge-Windows.zip o PadForge-macOS.zip" --target "$GITHUB_SHA" || true
+          zip="$PWD/SampleDrum-$RUNNER_OS.zip"
+          (cd build/PadForge_artefacts/Release/VST3 && cmake -E tar cf "$zip" --format=zip "Sample Drum.vst3")
+          gh release create "$TAG" --title "Sample Drum 1.0 ($TAG)" --notes "Descarga SampleDrum-Windows.zip o SampleDrum-macOS.zip" --target "$GITHUB_SHA" || true
           gh release upload "$TAG" "$zip" --clobber
