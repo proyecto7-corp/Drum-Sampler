@@ -388,6 +388,43 @@ public:
         }
         purge();
     }
+    // Intercambia dos pads con sus muestras y ajustes. La nota MIDI se queda en su posicion.
+    void swapPads(int a, int b)
+    {
+        if (a == b || a < 0 || b < 0 || a >= numPads || b >= numPads) return;
+        {
+            const juce::SpinLock::ScopedLockType sl(lock);
+            for (auto& v : voices) if (v.pad == a || v.pad == b) v.stop();
+            auto &x = pads[a], &y = pads[b];
+            for (int k = 0; k < numSettings; ++k) { const float t = x.v[k]; x.v[k] = y.v[k].load(); y.v[k] = t; }
+            for (int i = 0; i < juce::jmax(x.numLayers, y.numLayers); ++i)
+            {
+                Layer t;
+                t.copyFrom(x.layers[i]); x.layers[i].copyFrom(y.layers[i]); y.layers[i].copyFrom(t);
+            }
+            std::swap(x.numLayers, y.numLayers);
+            std::swap(x.env, y.env);
+            std::swap(x.name, y.name);
+            const auto c = x.colour.load(); x.colour = y.colour.load(); y.colour = c;
+            x.next = y.next = 0; x.last = y.last = -1;
+            fx[a].reset(); fx[b].reset();
+        }
+        changed.sendChangeMessage();
+    }
+    // --- Copiar y pegar ajustes (no copia las muestras) ---
+    struct Clipboard { juce::String what; std::vector<std::pair<int, float>> values; bool hasEnvelope = false; Envelope env; };
+    Clipboard clipboard;
+    void copySettings(int pad, const juce::String& what, const std::vector<int>& ids, bool withEnvelope = false)
+    {
+        clipboard = { what, {}, withEnvelope, pads[pad].env };
+        for (int id : ids) clipboard.values.push_back({ id, pads[pad].v[id].load() });
+    }
+    void pasteSettings(int pad)
+    {
+        for (const auto& value : clipboard.values) pads[pad].v[value.first] = value.second;
+        if (clipboard.hasEnvelope) setEnvelope(pad, clipboard.env);
+        changed.sendChangeMessage();
+    }
     void clearPad(int pad)
     {
         while (pads[pad].numLayers > 0) removeLayer(pad, 0);

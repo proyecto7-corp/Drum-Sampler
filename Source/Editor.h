@@ -72,6 +72,14 @@ struct Look : public juce::LookAndFeel_V4
     }
 };
 
+struct MenuSlider : public juce::Slider
+{
+    std::function<void()> onMenu;
+    void mouseDown(const juce::MouseEvent& e) override { if (e.mods.isPopupMenu()) { if (onMenu) onMenu(); } else juce::Slider::mouseDown(e); }
+    void mouseDrag(const juce::MouseEvent& e) override { if (! e.mods.isPopupMenu()) juce::Slider::mouseDrag(e); }
+    void mouseUp(const juce::MouseEvent& e) override { if (! e.mods.isPopupMenu()) juce::Slider::mouseUp(e); }
+};
+
 struct Knob : public juce::Component
 {
     Knob(Processor& p, const int& sel, int id, std::function<void()> edited) : proc(p), selected(sel), param(id)
@@ -123,7 +131,7 @@ struct Knob : public juce::Component
     Processor& proc;
     const int& selected;
     int param;
-    juce::Slider slider;
+    MenuSlider slider;
     juce::Label label;
 };
 
@@ -197,8 +205,29 @@ struct PadButton : public juce::Component
     juce::String name;
     std::function<void(float)> onHit;
     std::function<void()> onMenu;
+    std::function<void(juce::Point<int>, bool)> onDrag;   // posicion en pantalla, soltado
+    bool dragging = false;
 
-    void mouseDown(const juce::MouseEvent& e) override { if (e.mods.isPopupMenu()) onMenu(); else onHit(juce::jlimit(0.05f, 1.0f, 1.0f - e.position.y / getHeight())); }
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        dragging = false;
+        if (e.mods.isPopupMenu()) onMenu();
+        else onHit(juce::jlimit(0.05f, 1.0f, 1.0f - e.position.y / getHeight()));
+    }
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu() || (! dragging && e.getDistanceFromDragStart() < 12)) return;
+        dragging = true;
+        setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+        onDrag(e.getScreenPosition(), false);
+    }
+    void mouseUp(const juce::MouseEvent& e) override
+    {
+        if (! dragging) return;
+        dragging = false;
+        setMouseCursor(juce::MouseCursor::NormalCursor);
+        onDrag(e.getScreenPosition(), true);
+    }
     void paint(juce::Graphics& g) override
     {
         const auto r = getLocalBounds().toFloat().reduced(3.0f);
@@ -489,7 +518,13 @@ struct Graph : public juce::Component
             if (node(b).getDistanceFrom(p) < distance) { best = b; distance = node(b).getDistanceFrom(p); }
         return best;
     }
-    void mouseDown(const juce::MouseEvent& e) override { band = kind == Eq ? nodeAt(e.position) : -1; repaint(); }
+    std::function<void()> onMenu;
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu()) { band = -1; if (onMenu) onMenu(); return; }
+        band = kind == Eq ? nodeAt(e.position) : -1;
+        repaint();
+    }
     void mouseDrag(const juce::MouseEvent& e) override
     {
         if (band < 0) return;
@@ -867,14 +902,21 @@ public:
             {
                 select(bank * padsPerBank + i);
                 juce::PopupMenu m;
-                m.addItem("Renombrar pad", [safe = juce::Component::SafePointer<Editor>(this)]
+                const juce::Component::SafePointer<Editor> safe(this);
+                m.addItem("Renombrar pad", [safe]
                 {
                     juce::MessageManager::callAsync([safe] { if (safe != nullptr) safe->padName.showEditor(); });
                 });
                 m.addItem("Agregar muestras...", [this] { browse(); });
+                m.addSeparator();
+                m.addItem("Copiar todos los ajustes", [this] { copyAll(); });
+                m.addItem("Copiar solo los efectos", [this] { copyEffects(); });
+                addPaste(m);
+                m.addSeparator();
                 m.addItem("Vaciar pad", [this] { proc.clearPad(selected); });
                 m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(grid[i]));
             };
+            grid[i].onDrag = [this, i](juce::Point<int> screen, bool dropped) { dragPad(i, screen, dropped); };
             addAndMakeVisible(grid[i]);
         }
 
@@ -899,8 +941,14 @@ public:
         {
             fxTabs[i].setButtonText(fxNames[i]);
             fxTabs[i].onClick = [this, i] { effect = i; refresh(); };
+            fxTabs[i].addMouseListener(this, false);
             addChildComponent(fxTabs[i]);
         }
+        graph.onMenu = [this]
+        {
+            if (tab == 1) settingsMenu(&graph, fxTabs[effect].getButtonText(), effectIds(effect));
+            else if (tab == 0) settingsMenu(&graph, "Forma", pageIds(0), true);
+        };
 
         colourButton.onClick = [this]
         {
@@ -999,6 +1047,7 @@ public:
     {
         removeMouseListener(this);
         velocity.removeMouseListener(this);
+        for (auto& t : fxTabs) t.removeMouseListener(this);
         proc.commit();
         proc.learnPad = -1;
         proc.changed.removeChangeListener(this);
@@ -1017,6 +1066,8 @@ public:
     }
     void mouseDown(const juce::MouseEvent& e) override
     {
+        for (int i = 0; e.mods.isPopupMenu() && i < 5; ++i)
+            if (e.eventComponent == &fxTabs[i]) settingsMenu(&fxTabs[i], fxTabs[i].getButtonText(), effectIds(i));
         // toma el teclado para que funcione Ctrl+Z, salvo al escribir
         if (! padName.isBeingEdited() && dynamic_cast<juce::TextEditor*>(e.eventComponent) == nullptr) grabKeyboardFocus();
     }
@@ -1137,7 +1188,7 @@ private:
                    undoButton { ui::IconButton::Undo, "Deshacer (Ctrl+Z)" }, redoButton { ui::IconButton::Redo, "Rehacer (Ctrl+Y)" };
     juce::TextButton mono { "Mono" }, invert { "Inv. fase" }, split { "Repartir" };
     juce::Slider velocity;
-    int shownNote = -1;
+    int shownNote = -1, dragSource = -1;
     bool waiting = false;
     juce::OwnedArray<ui::Knob> quick, pages[2], effects[5];
     std::unique_ptr<juce::FileChooser> chooser;
@@ -1145,7 +1196,68 @@ private:
     void addKnob(juce::OwnedArray<ui::Knob>& group, int id)
     {
         addChildComponent(group.add(new ui::Knob(proc, selected, id, [this] { refresh(); })));
-        group.getLast()->setVisible(&group == &quick);
+        auto* knob = group.getLast();
+        knob->setVisible(&group == &quick);
+        knob->slider.onMenu = [this, knob, id]
+        {
+            // el grupo de esta perilla: un efecto, Forma, Humanizar o las de la izquierda
+            for (int i = 0; i < 5; ++i)
+                for (int k : effectIds(i))
+                    if (k == id) return settingsMenu(knob, fxTabs[i].getButtonText(), effectIds(i), false, id);
+            for (int k : pageIds(0)) if (k == id) return settingsMenu(knob, "Forma", pageIds(0), true, id);
+            for (int k : pageIds(1)) if (k == id) return settingsMenu(knob, "Humanizar", pageIds(1), false, id);
+            settingsMenu(knob, "Perillas principales", { Volume, Pan, Pitch, Choke }, false, id);
+        };
+    }
+    static std::vector<int> effectIds(int effectIndex)   // en el orden de las fichas
+    {
+        std::vector<int> ids;
+        if (effectIndex == 0) for (int k = EqGain; k <= EqEnd; ++k) ids.push_back(k);
+        if (effectIndex == 1) ids = { TransAtk, TransSus };
+        if (effectIndex == 2) ids = { FiltType, Cutoff, Reso, Slope };
+        if (effectIndex == 3) ids = { DistType, Drive };
+        if (effectIndex == 4) ids = { Thresh, Ratio, CompAtk, CompRel, Makeup };
+        return ids;
+    }
+    static std::vector<int> pageIds(int page)
+    {
+        if (page == 0) return { Attack, Decay, Gate, Reverse };
+        return { HumVel, HumPitch, HumTime, HumPan, HumStart };
+    }
+    void copyEffects()
+    {
+        std::vector<int> ids;
+        for (int i = 0; i < 5; ++i) for (int k : effectIds(i)) ids.push_back(k);
+        proc.copySettings(selected, "todos los efectos", ids);
+    }
+    void copyAll()
+    {
+        std::vector<int> ids;
+        for (int k = 0; k < numSettings; ++k) ids.push_back(k);
+        proc.copySettings(selected, "todos los ajustes", ids, true);
+    }
+    void addPaste(juce::PopupMenu& m)
+    {
+        const auto& what = proc.clipboard.what;
+        m.addItem(what.isEmpty() ? juce::String("Pegar") : "Pegar " + what, what.isNotEmpty(), false, [this]
+        {
+            proc.commit();
+            proc.pasteSettings(selected);
+            proc.commit();   // un solo paso de Ctrl+Z
+            refresh();
+        });
+    }
+    void settingsMenu(juce::Component* target, const juce::String& group, std::vector<int> ids, bool envelope = false, int single = -1)
+    {
+        juce::PopupMenu m;
+        if (single >= 0)
+            m.addItem("Copiar " + juce::String(settings[single].label), [this, single] { proc.copySettings(selected, settings[single].label, { single }); });
+        m.addItem("Copiar " + group, [this, group, ids, envelope] { proc.copySettings(selected, group, ids, envelope); });
+        m.addItem("Copiar todos los efectos", [this] { copyEffects(); });
+        m.addItem("Copiar todos los ajustes del pad", [this] { copyAll(); });
+        m.addSeparator();
+        addPaste(m);
+        m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(target));
     }
     juce::String padTitle(int pad) const
     {
@@ -1165,6 +1277,25 @@ private:
     void highlight(int index)
     {
         for (int i = 0; i < padsPerBank; ++i) { grid[i].over = i == index; grid[i].repaint(); }
+    }
+    // arrastrar un pad sobre otro los intercambia; pasar sobre A-D cambia de banco
+    void dragPad(int cell, juce::Point<int> screen, bool dropped)
+    {
+        if (dragSource < 0) dragSource = bank * padsPerBank + cell;
+        const auto pos = getLocalPoint(nullptr, screen);
+        for (int i = 0; i < 4; ++i)
+            if (! dropped && i != bank && banks[i].getBounds().contains(pos)) { bank = i; refresh(); }
+        const int over = padAt(pos.x, pos.y);
+        highlight(dropped ? -1 : over);
+        if (! dropped) return;
+        const int source = dragSource;
+        dragSource = -1;
+        if (over < 0 || bank * padsPerBank + over == source) { bank = selected / padsPerBank; refresh(); return; }
+        proc.swapPads(source, bank * padsPerBank + over);
+        layer = 0;
+        selected = bank * padsPerBank + over;
+        proc.commit();   // un solo paso de Ctrl+Z
+        refresh();
     }
     void browse()
     {
