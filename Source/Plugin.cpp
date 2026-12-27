@@ -22,7 +22,8 @@ enum {
     FiltType, Cutoff, Reso, Slope, DistType, Drive,
     EqGain, EqFreq = EqGain + 6, EqQ = EqFreq + 6, EqEnd = EqQ + 5,
     Thresh, Ratio, CompAtk, CompRel, Makeup, TransAtk, TransSus,
-    numSettings };
+    FxOn, FxGain = FxOn + 5,   // en el orden EQ, Transient, Filter, Distortion, Compressor
+    numSettings = FxGain + 5 };
 static const Setting settings[numSettings] = {
     { "vol", "Volumen", -48, 12, 0, 0.1f },   { "pan", "Paneo", -1, 1, 0, 0.01f },
     { "pitch", "Tono", -24, 24, 0, 0.01f },   { "atk", "Attack", 0, 2, 0, 0.001f },
@@ -58,7 +59,13 @@ static const Setting settings[numSettings] = {
     { "thr", "Umbral (dB)", -48, 0, 0, 0.1f },     { "ratio", "Ratio", 1, 20, 4, 0.1f },
     { "catk", "Comp atk (ms)", 0.1f, 100, 10, 0.1f }, { "crel", "Comp rel (ms)", 10, 1000, 100, 1 },
     { "makeup", "Makeup (dB)", 0, 24, 0, 0.1f },
-    { "tatk", "Trans. ataque", -1, 1, 0, 0.01f },  { "tsus", "Trans. sustain", -1, 1, 0, 0.01f } };
+    { "tatk", "Attack", -1, 1, 0, 0.01f },        { "tsus", "Sustain", -1, 1, 0, 0.01f },
+    { "on1", "EQ on", 0, 1, 1, 1 },                { "on2", "Transient on", 0, 1, 1, 1 },
+    { "on3", "Filter on", 0, 1, 1, 1 },            { "on4", "Distortion on", 0, 1, 1, 1 },
+    { "on5", "Compressor on", 0, 1, 1, 1 },
+    { "gain1", "Gain", -12, 12, 0, 0.1f },         { "gain2", "Gain", -12, 12, 0, 0.1f },
+    { "gain3", "Gain", -12, 12, 0, 0.1f },         { "gain4", "Gain", -12, 12, 0, 0.1f },
+    { "gain5", "Gain", -12, 12, 0, 0.1f } };
 
 struct Layer
 {
@@ -121,7 +128,7 @@ struct Voice
     double pos = 0;
     float velocity = 0, env = 0, level = 1, pitchOffset = 0, panOffset = 0, startOffset = 0;
     bool releasing = false;
-    float killStep = 0;   // > 0 cuando otro golpe corta la voz
+    float killStep = 0, kill = 1;   // killStep > 0 cuando otro golpe corta la voz
     bool active() const { return pad >= 0; }
     void stop() { pad = -1; sample = nullptr; }  // la memoria la libera Processor::purge
 };
@@ -168,8 +175,18 @@ struct PadFx
 
     void process(const Pad& p, float* const* ch, int count, double rate)
     {
-        const int dist = juce::roundToInt(p.v[DistType].load()), type = juce::roundToInt(p.v[FiltType].load());
-        for (int b = 0; b < 6; ++b)
+        const auto on = [&p](int i) { return p.v[FxOn + i].load() > 0.5f; };
+        const auto gainStage = [&](int i)
+        {
+            const float db = p.v[FxGain + i].load();
+            if (! on(i) || std::abs(db) < 0.05f) return;
+            const float g = juce::Decibels::decibelsToGain(db);
+            for (int c = 0; c < 2; ++c)
+                for (int n = 0; n < count; ++n) ch[c][n] *= g;
+        };
+        const int dist = on(3) ? juce::roundToInt(p.v[DistType].load()) : 0;
+        const int type = on(2) ? juce::roundToInt(p.v[FiltType].load()) : 0;
+        for (int b = 0; on(0) && b < 6; ++b)
         {
             const float db = p.v[EqGain + b].load();
             if (std::abs(db) < 0.05f) continue;
@@ -179,8 +196,9 @@ struct PadFx
             for (int c = 0; c < 2; ++c)
                 for (int n = 0; n < count; ++n) ch[c][n] = eq[b].tick(ch[c][n], c);
         }
+        gainStage(0);
         const float ta = p.v[TransAtk].load(), ts = p.v[TransSus].load();
-        if (ta != 0 || ts != 0)
+        if (on(1) && (ta != 0 || ts != 0))
         {
             const float quick = coef(1, rate), lazy = coef(30, rate), shortR = coef(50, rate), longR = coef(400, rate);
             for (int n = 0; n < count; ++n)
@@ -195,6 +213,7 @@ struct PadFx
                 ch[0][n] *= gain; ch[1][n] *= gain;
             }
         }
+        gainStage(1);
         if (type > 0)
         {
             // filtro de estado variable (TPT). "Curva" suma etapas: de 12 a 48 dB por octava
@@ -219,6 +238,7 @@ struct PadFx
                     }
             }
         }
+        gainStage(2);
         if (dist > 0)
         {
             const float drive = juce::Decibels::decibelsToGain(p.v[Drive].load()), out = 1.0f / std::sqrt(drive);
@@ -231,8 +251,10 @@ struct PadFx
                                                 : std::sin(x));                         // fold
                 }
         }
+        gainStage(3);
         const float thr = p.v[Thresh].load(), makeup = juce::Decibels::decibelsToGain(p.v[Makeup].load());
-        if (thr < -0.05f || makeup > 1.001f)
+        if (! on(4)) comp = 0;
+        if (on(4) && (thr < -0.05f || makeup > 1.001f))
         {
             const float up = coef(p.v[CompAtk].load(), rate), down = coef(p.v[CompRel].load(), rate);
             const float slope = 1.0f - 1.0f / p.v[Ratio].load();
@@ -244,6 +266,7 @@ struct PadFx
                 ch[0][n] *= gain; ch[1][n] *= gain;
             }
         }
+        gainStage(4);
     }
 };
 
@@ -604,7 +627,7 @@ private:
 
         const int group = juce::roundToInt(p.v[Choke].load());
         for (auto& v : voices)
-            if (v.active() && (v.pad == pad || (group > 0 && juce::roundToInt(pads[v.pad].v[Choke].load()) == group)))
+            if (v.active() && group > 0 && juce::roundToInt(pads[v.pad].v[Choke].load()) == group)
                 v.killStep = (float) (1.0 / (0.003 * rate));
 
         // la humanizacion se sortea una vez por golpe, igual para todas las capas
@@ -722,8 +745,8 @@ private:
             if (v.level < 0.001f) { v.stop(); break; }
             if (v.killStep > 0)
             {
-                v.env -= v.killStep;
-                if (v.env <= 0.0f) { v.stop(); break; }
+                v.kill -= v.killStep;
+                if (v.kill <= 0.0f) { v.stop(); break; }
             }
             // fundido corto al final de la region para evitar clics
             const float fade = (float) juce::jmin(1.0, (span - v.pos) / (64.0 * step));
@@ -741,7 +764,7 @@ private:
                     const auto* b = data.getReadPointer(1);
                     x = 0.5f * (a[i0] + b[i0] + frac * (a[i1] - a[i0] + b[i1] - b[i0]));
                 }
-                scratch.addSample(ch, n, x * shape * panGain[ch] * v.env * fade);
+                scratch.addSample(ch, n, x * shape * panGain[ch] * v.env * v.kill * fade);
             }
             v.pos += step;
         }

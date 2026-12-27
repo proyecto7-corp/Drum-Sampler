@@ -32,5 +32,5 @@ jobs:
         run: |
           zip="$PWD/SampleDrum-$RUNNER_OS.zip"
           (cd build/PadForge_artefacts/Release/VST3 && cmake -E tar cf "$zip" --format=zip "Sample Drum.vst3")
-          gh release create "$TAG" --title "Sample Drum 1.0 ($TAG)" --notes "Descarga SampleDrum-Windows.zip o SampleDrum-macOS.zip" --target "$GITHUB_SHA" || true
+          gh release create "$TAG" --title "Sample Drum ($TAG)" --notes "Descarga SampleDrum-Windows.zip o SampleDrum-macOS.zip" --target "$GITHUB_SHA" || true
           gh release upload "$TAG" "$zip" --clobber

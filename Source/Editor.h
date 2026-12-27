@@ -207,10 +207,12 @@ struct PadButton : public juce::Component
     std::function<void()> onMenu;
     std::function<void(juce::Point<int>, bool)> onDrag;   // posicion en pantalla, soltado
     bool dragging = false;
+    std::function<void()> onPress;
 
     void mouseDown(const juce::MouseEvent& e) override
     {
         dragging = false;
+        if (onPress) onPress();
         if (e.mods.isPopupMenu()) onMenu();
         else onHit(juce::jlimit(0.05f, 1.0f, 1.0f - e.position.y / getHeight()));
     }
@@ -650,6 +652,16 @@ struct Graph : public juce::Component
         g.drawText(t, juce::Rectangle<float>(x, y, w, 12.0f), juce::Justification::left);
     }
 
+    void paintOverChildren(juce::Graphics& g) override
+    {
+        const int effectIndex = kind == Eq ? 0 : kind == Transient ? 1 : kind == Filter ? 2 : kind == Distortion ? 3 : kind == Comp ? 4 : -1;
+        if (effectIndex < 0 || proc.pads[selected].v[FxOn + effectIndex].load() > 0.5f) return;
+        g.setColour(well.withAlpha(0.7f));
+        g.fillRoundedRectangle(getLocalBounds().toFloat(), 8.0f);
+        g.setColour(text);
+        g.setFont(font(13.0f, true));
+        g.drawText("Desactivado (clic en el nombre para activar)", getLocalBounds(), juce::Justification::centred);
+    }
     void paint(juce::Graphics& g) override
     {
         panel(g, getLocalBounds(), well);
@@ -710,18 +722,10 @@ struct Graph : public juce::Component
             const float drive = type == 0 ? 1.0f : juce::Decibels::decibelsToGain(v[Drive].load());
             const auto shape = [type](float x)
             { return type == 1 ? std::tanh(x) : type == 2 ? juce::jlimit(-1.0f, 1.0f, x) : type == 3 ? std::sin(x) : x; };
-            // izquierda: curva entrada/salida. derecha: una onda antes (gris) y despues
-            const float split = r.getX() + r.getWidth() * 0.32f, mid = r.getCentreY(), h = r.getHeight() * 0.46f;
+            // una onda antes (gris) y despues, a todo el ancho
+            const float split = r.getX() - 8, mid = r.getCentreY(), h = r.getHeight() * 0.46f;
             g.setColour(line);
-            g.drawVerticalLine((int) split, r.getY(), r.getBottom());
             g.drawHorizontalLine((int) mid, r.getX(), r.getRight());
-            g.drawLine(r.getX(), r.getBottom(), split - 8, r.getY(), 1.0f);
-            for (int i = 0; i <= 100; ++i)
-                add(r.getX() + (split - 8 - r.getX()) * i / 100.0f, mid - shape((i / 50.0f - 1) * drive) * h);
-            g.setColour(colour);
-            g.strokePath(path, juce::PathStrokeType(2.2f));
-            path.clear();
-            started = false;
             juce::Path clean;
             const bool playing = sounding() && inputPeak > 0.002f;
             int trigger = 0;
@@ -743,16 +747,7 @@ struct Graph : public juce::Component
             g.setColour(dim.withAlpha(0.7f));
             g.strokePath(clean, juce::PathStrokeType(1.0f));
             stroke(g, path, mid);
-            if (inputPeak > 0.002f)   // nivel actual sobre la curva
-            {
-                const float level = juce::jmin(1.0f, inputPeak);
-                g.setColour(text);
-                for (float side : { -1.0f, 1.0f })
-                    g.fillEllipse(juce::Rectangle<float>(8, 8).withCentre({ r.getX() + (split - 8 - r.getX()) * (side * level + 1) * 0.5f,
-                                                                            mid - shape(side * level * drive) * h }));
-            }
-            note(g, "entrada / salida", r.getX(), r.getY());
-            note(g, "onda", split + 8, r.getY());
+            note(g, "onda", r.getX(), r.getY());
         }
         else if (kind == Comp)
         {
@@ -793,49 +788,54 @@ struct Graph : public juce::Component
             g.fillRoundedRectangle(meter.withHeight(meter.getHeight() * reduction), 3.0f);
             note(g, "red.", r.getRight() - 26, r.getY(), 30);
         }
-        else if (kind == Transient && sounding())   // en vivo: antes (blanco) y despues (color)
+        else if (kind == Transient)   // onda centrada: original (blanco) y procesada (color)
         {
+            const float mid = r.getCentreY(), half = r.getHeight() * 0.45f;
+            std::vector<float> before, after;
+            if (sounding())
+            {
+                before.assign(pastIn, pastIn + history);
+                after.assign(pastOut, pastOut + history);
+            }
+            else if (const auto* sample = current())
+            {
+                const auto& data = sample->data;
+                const int len = juce::jmin(data.getNumSamples(), (int) (sample->rate * 2));
+                juce::AudioBuffer<float> wet(2, len);
+                for (int c = 0; c < 2; ++c) wet.copyFrom(c, 0, data, juce::jmin(c, data.getNumChannels() - 1), 0, len);
+                Pad probe;
+                for (int k : { (int) TransAtk, (int) TransSus, FxOn + 1, FxGain + 1 }) probe.v[k] = v[k].load();
+                PadFx fx;
+                fx.process(probe, wet.getArrayOfWritePointers(), len, sample->rate);
+                for (int i = 0; i < history; ++i)
+                {
+                    const int a = (int) ((juce::int64) i * (len - 1) / history), n = juce::jmin(len - a, juce::jmax(1, len / history));
+                    before.push_back(data.getMagnitude(0, a, n));
+                    after.push_back(wet.getMagnitude(0, a, n));
+                }
+            }
+            else { note(g, "Carga una muestra", r.getX(), r.getY()); return; }
+
             float top = 0.05f;
-            for (int i = 0; i < history; ++i) top = juce::jmax(top, pastIn[i], pastOut[i]);
-            juce::Path dry;
-            for (int i = 0; i < history; ++i)
+            for (int i = 0; i < history; ++i) top = juce::jmax(top, before[(size_t) i], after[(size_t) i]);
+            const auto shapeOf = [&](const std::vector<float>& levels)
             {
-                const float x = r.getX() + r.getWidth() * i / (history - 1.0f);
-                const float y = r.getBottom() - pastIn[i] / top * r.getHeight() * 0.9f;
-                if (i == 0) dry.startNewSubPath(x, y); else dry.lineTo(x, y);
-                add(x, r.getBottom() - pastOut[i] / top * r.getHeight() * 0.9f);
-            }
-            stroke(g, path, r.getBottom());
+                juce::Path shape;
+                shape.startNewSubPath(r.getX(), mid);
+                for (int i = 0; i < history; ++i)
+                    shape.lineTo(r.getX() + r.getWidth() * i / (history - 1.0f), mid - levels[(size_t) i] / top * half);
+                for (int i = history; --i >= 0;)
+                    shape.lineTo(r.getX() + r.getWidth() * i / (history - 1.0f), mid + levels[(size_t) i] / top * half);
+                shape.closeSubPath();
+                return shape;
+            };
+            const auto processed = shapeOf(after);
+            g.setColour(colour.withAlpha(0.45f));
+            g.fillPath(processed);
+            g.setColour(colour);
+            g.strokePath(processed, juce::PathStrokeType(1.5f));
             g.setColour(text.withAlpha(0.6f));
-            g.strokePath(dry, juce::PathStrokeType(1.0f));
-            note(g, "linea blanca: original", r.getRight() - 112, r.getY(), 112);
-        }
-        else if (kind == Transient)   // la muestra antes (gris) y despues (color)
-        {
-            const auto* sample = current();
-            if (sample == nullptr) { note(g, "Carga una muestra", r.getX(), r.getY()); return; }
-            const auto& data = sample->data;
-            const int len = juce::jmin(data.getNumSamples(), (int) (sample->rate * 2));
-            juce::AudioBuffer<float> wet(2, len);
-            for (int c = 0; c < 2; ++c) wet.copyFrom(c, 0, data, juce::jmin(c, data.getNumChannels() - 1), 0, len);
-            Pad probe;
-            probe.v[TransAtk] = v[TransAtk].load();
-            probe.v[TransSus] = v[TransSus].load();
-            PadFx fx;
-            fx.process(probe, wet.getArrayOfWritePointers(), len, sample->rate);
-            const float top = juce::jmax(0.001f, data.getMagnitude(0, 0, len), wet.getMagnitude(0, 0, len));
-            juce::Path dry;
-            for (int i = 0; i <= 200; ++i)
-            {
-                const int a = (int) ((juce::int64) i * (len - 1) / 200), n = juce::jmin(len - a, juce::jmax(1, len / 200));
-                const float x = r.getX() + r.getWidth() * i / 200.0f;
-                const float y = r.getBottom() - data.getMagnitude(0, a, n) / top * r.getHeight() * 0.9f;
-                if (i == 0) dry.startNewSubPath(x, y); else dry.lineTo(x, y);
-                add(x, r.getBottom() - wet.getMagnitude(0, a, n) / top * r.getHeight() * 0.9f);
-            }
-            stroke(g, path, r.getBottom());
-            g.setColour(text.withAlpha(0.6f));
-            g.strokePath(dry, juce::PathStrokeType(1.0f));
+            g.strokePath(shapeOf(before), juce::PathStrokeType(1.0f));
             note(g, "linea blanca: original", r.getRight() - 112, r.getY(), 112);
         }
         else   // forma: attack y decay
@@ -916,6 +916,7 @@ public:
                 m.addItem("Vaciar pad", [this] { proc.clearPad(selected); });
                 m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(grid[i]));
             };
+            grid[i].onPress = [this] { exporting = false; dragSource = -1; };
             grid[i].onDrag = [this, i](juce::Point<int> screen, bool dropped) { dragPad(i, screen, dropped); };
             addAndMakeVisible(grid[i]);
         }
@@ -929,6 +930,8 @@ public:
         for (int id : { (int) TransAtk, (int) TransSus }) addKnob(effects[1], id);
         for (int id : { (int) Thresh, (int) Ratio, (int) CompAtk, (int) CompRel, (int) Makeup }) addKnob(effects[4], id);
 
+        for (int i = 0; i < 5; ++i) addKnob(effects[i], FxGain + i);
+
         const char* tabNames[3] = { "Forma", "Efectos", "Humanizar" };
         for (int i = 0; i < 3; ++i)
         {
@@ -940,8 +943,12 @@ public:
         for (int i = 0; i < 5; ++i)
         {
             fxTabs[i].setButtonText(fxNames[i]);
-            fxTabs[i].onClick = [this, i] { effect = i; refresh(); };
-            fxTabs[i].addMouseListener(this, false);
+            fxTabs[i].onClick = [this, i]
+            {
+                if (rightPress) { effect = i; refresh(); }          // clic derecho: solo menu
+                else if (effect == i) toggle(FxOn + i);             // segundo clic: activa o desactiva
+                else { effect = i; refresh(); }
+            };
             addChildComponent(fxTabs[i]);
         }
         graph.onMenu = [this]
@@ -990,7 +997,13 @@ public:
         learn.onClick = [this] { proc.learnPad = proc.learnPad < 0 ? selected : -1; refresh(); };
         mono.onClick = [this] { if (hasLayer()) { auto& l = proc.pads[selected].layers[layer]; l.mono = ! l.mono.load(); refresh(); } };
         invert.onClick = [this] { if (hasLayer()) { auto& l = proc.pads[selected].layers[layer]; l.invert = ! l.invert.load(); refresh(); } };
-        flat.onClick = [this] { proc.setEnvelope(selected, Envelope()); refresh(); };
+        flat.onClick = [this]
+        {
+            proc.setEnvelope(selected, Envelope());
+            proc.pads[selected].v[Start] = 0.0f;
+            proc.pads[selected].v[End] = 1.0f;
+            refresh();
+        };
         graph.onEdit = [this] { refresh(); };
         split.onClick = [this] { proc.splitVelocity(selected); };
         velocity.setSliderStyle(juce::Slider::TwoValueHorizontal);
@@ -1010,7 +1023,14 @@ public:
         for (int i = 0; i < maxLayers; ++i)
         {
             chips[i].setButtonText(juce::String(i + 1));
-            chips[i].onClick = [this, i] { layer = i; refresh(); };
+            chips[i].onClick = [this, i]
+            {
+                if (rightPress) return;                             // clic derecho: solo muestra la (x)
+                if (crossed == i) { crossed = -1; proc.removeLayer(selected, i); }
+                else layer = i;
+                refresh();
+            };
+            chips[i].setTriggeredOnMouseDown(false);
             addChildComponent(chips[i]);
         }
         add.onClick = [this] { browse(); };
@@ -1047,7 +1067,6 @@ public:
     {
         removeMouseListener(this);
         velocity.removeMouseListener(this);
-        for (auto& t : fxTabs) t.removeMouseListener(this);
         proc.commit();
         proc.learnPad = -1;
         proc.changed.removeChangeListener(this);
@@ -1066,8 +1085,14 @@ public:
     }
     void mouseDown(const juce::MouseEvent& e) override
     {
+        rightPress = e.mods.isPopupMenu();
+        exporting = false;
         for (int i = 0; e.mods.isPopupMenu() && i < 5; ++i)
             if (e.eventComponent == &fxTabs[i]) settingsMenu(&fxTabs[i], fxTabs[i].getButtonText(), effectIds(i));
+        int onChip = -1;
+        for (int i = 0; i < maxLayers; ++i) if (e.eventComponent == &chips[i]) onChip = i;
+        if (e.mods.isPopupMenu() && onChip >= 0) { layer = onChip; crossed = onChip; refresh(); }
+        else if (crossed >= 0 && onChip != crossed) { crossed = -1; refresh(); }
         // toma el teclado para que funcione Ctrl+Z, salvo al escribir
         if (! padName.isBeingEdited() && dynamic_cast<juce::TextEditor*>(e.eventComponent) == nullptr) grabKeyboardFocus();
     }
@@ -1089,9 +1114,7 @@ public:
         g.drawText("Sample", 24, 10, 80, 48, juce::Justification::centredLeft);
         g.setColour(ui::accent);
         g.drawText("Drum", 102, 10, 60, 48, juce::Justification::centredLeft);
-        g.setFont(ui::font(10.0f));
         g.setColour(ui::dim);
-        g.drawText("v1.0", 156, 14, 30, 48, juce::Justification::centredLeft);
         g.setFont(ui::font(12.0f));
         g.drawText("BANCO", 190, 10, 46, 48, juce::Justification::centredLeft);
         g.drawText("MASTER", 700, 10, 60, 48, juce::Justification::centredRight);
@@ -1106,12 +1129,12 @@ public:
         g.setColour(ui::dim);
         g.drawText("Vol", 456, 308, 30, 26, juce::Justification::centredLeft);
         g.drawText("Tono", 642, 308, 36, 26, juce::Justification::centredLeft);
-        g.drawText("Velocity", 456, 340, 60, 26, juce::Justification::centredLeft);
+        g.drawText("Vel", 456, 340, 30, 26, juce::Justification::centredLeft);
         if (hasLayer())
         {
             const auto& l = proc.pads[selected].layers[layer];
             g.setColour(ui::text);
-            g.drawText(juce::String(l.velLo.load()) + " - " + juce::String(l.velHi.load()), 826, 340, 72, 26,
+            g.drawText(juce::String(l.velLo.load()) + " - " + juce::String(l.velHi.load()), 836, 340, 62, 26,
                        juce::Justification::centred);
             g.setColour(ui::dim);
         }
@@ -1137,7 +1160,7 @@ public:
         remove.setBounds(944, 78, 32, 28);
         for (int i = 0; i < maxLayers; ++i) chips[i].setBounds(456 + i * 32, 114, 30, 24);
         wave.setBounds(456, 146, 520, 156);
-        velocity.setBounds(516, 340, 304, 26);
+        velocity.setBounds(486, 340, 351, 26);
         split.setBounds(904, 340, 72, 26);
         layerVol.setBounds(486, 308, 150, 26);
         layerPitch.setBounds(678, 308, 150, 26);
@@ -1147,8 +1170,8 @@ public:
         colourButton.setBounds(160, 680, 36, 34);
         learn.setBounds(204, 680, 36, 34);
         noteButton.setBounds(248, 680, 36, 34);
-        gate.setBounds(564, 688, 148, 30);
-        reverse.setBounds(720, 688, 148, 30);
+        reverse.setBounds(808, 602, 160, 32);
+        gate.setBounds(808, 646, 160, 32);
 
         for (int i = 0; i < 3; ++i) tabs[i].setBounds(456 + i * 174, 398, 172, 30);
         for (int i = 0; i < 5; ++i) fxTabs[i].setBounds(456 + i * 104, 436, 102, 26);
@@ -1162,6 +1185,7 @@ public:
     {
         const int target = padAt(x, y);
         highlight(-1);
+        if (exporting) return;   // es nuestro propio arrastre
         if (target >= 0) select(bank * padsPerBank + target);
         for (const auto& f : files) proc.addSample(selected, juce::File(f));   // todas como capas del pad
     }
@@ -1188,8 +1212,8 @@ private:
                    undoButton { ui::IconButton::Undo, "Deshacer (Ctrl+Z)" }, redoButton { ui::IconButton::Redo, "Rehacer (Ctrl+Y)" };
     juce::TextButton mono { "Mono" }, invert { "Inv. fase" }, split { "Repartir" };
     juce::Slider velocity;
-    int shownNote = -1, dragSource = -1;
-    bool waiting = false;
+    int shownNote = -1, dragSource = -1, crossed = -1;   // crossed: muestra que muestra la (x)
+    bool waiting = false, rightPress = false, exporting = false;
     juce::OwnedArray<ui::Knob> quick, pages[2], effects[5];
     std::unique_ptr<juce::FileChooser> chooser;
 
@@ -1217,6 +1241,8 @@ private:
         if (effectIndex == 2) ids = { FiltType, Cutoff, Reso, Slope };
         if (effectIndex == 3) ids = { DistType, Drive };
         if (effectIndex == 4) ids = { Thresh, Ratio, CompAtk, CompRel, Makeup };
+        ids.push_back(FxOn + effectIndex);
+        ids.push_back(FxGain + effectIndex);
         return ids;
     }
     static std::vector<int> pageIds(int page)
@@ -1266,7 +1292,7 @@ private:
         return p.numLayers > 0 ? juce::File(p.layers[0].path).getFileNameWithoutExtension() : juce::String();
     }
     bool hasLayer() const { return layer >= 0 && layer < proc.pads[selected].numLayers; }
-    void select(int pad) { if (pad != selected) layer = 0; selected = pad; refresh(); }
+    void select(int pad) { if (pad != selected) { layer = 0; crossed = -1; } selected = pad; refresh(); }
     void toggle(int id) { auto& v = proc.pads[selected].v[id]; v = v > 0.5f ? 0.0f : 1.0f; refresh(); }
     void changeListenerCallback(juce::ChangeBroadcaster*) override { refresh(); }
     int padAt(int x, int y) const
@@ -1281,8 +1307,20 @@ private:
     // arrastrar un pad sobre otro los intercambia; pasar sobre A-D cambia de banco
     void dragPad(int cell, juce::Point<int> screen, bool dropped)
     {
+        if (exporting) return;
         if (dragSource < 0) dragSource = bank * padsPerBank + cell;
         const auto pos = getLocalPoint(nullptr, screen);
+        if (! dropped && ! getLocalBounds().contains(pos))   // fuera del plugin
+        {
+            const auto& p = proc.pads[dragSource];
+            juce::StringArray files;
+            for (int i = 0; i < p.numLayers; ++i)
+                if (juce::File(p.layers[i].path).existsAsFile()) files.addIfNotAlreadyThere(p.layers[i].path);
+            highlight(-1);
+            dragSource = -1;
+            exportFiles(files, &grid[cell]);
+            return;
+        }
         for (int i = 0; i < 4; ++i)
             if (! dropped && i != bank && banks[i].getBounds().contains(pos)) { bank = i; refresh(); }
         const int over = padAt(pos.x, pos.y);
@@ -1296,6 +1334,25 @@ private:
         selected = bank * padsPerBank + over;
         proc.commit();   // un solo paso de Ctrl+Z
         refresh();
+    }
+    void exportFiles(const juce::StringArray& files, juce::Component* source)
+    {
+        if (files.isEmpty()) return;
+        exporting = true;
+        const juce::Component::SafePointer<Editor> safe(this);
+        // false: el destino copia el archivo, nunca mueve el original
+        if (! juce::DragAndDropContainer::performExternalDragDropOfFiles(files, false, source,
+                                                                         [safe] { if (safe != nullptr) safe->exporting = false; }))
+            exporting = false;
+    }
+    void mouseDrag(const juce::MouseEvent& e) override   // arrastrar un numero de capa fuera del plugin
+    {
+        if (exporting || e.mods.isPopupMenu() || getLocalBounds().contains(e.getEventRelativeTo(this).getPosition())) return;
+        for (int i = 0; i < proc.pads[selected].numLayers; ++i)
+        {
+            const auto path = proc.pads[selected].layers[i].path;
+            if (e.eventComponent == &chips[i] && juce::File(path).existsAsFile()) exportFiles({ path }, &chips[i]);
+        }
     }
     void browse()
     {
@@ -1330,6 +1387,8 @@ private:
     {
         const auto& v = proc.pads[selected].v;
         const auto on = [&](int id) { return std::abs(v[id].load() - settings[id].def) > 0.001f; };
+        if (v[FxOn + i] < 0.5f) return false;
+        if (on(FxGain + i)) return true;
         if (i == 3) return on(DistType);
         if (i == 2) return on(FiltType);
         if (i == 0) {
@@ -1347,11 +1406,10 @@ private:
             r = r.withSizeKeepingCentre(w * group.size(), r.getHeight());
             for (auto* k : group) k->setBounds(r.removeFromLeft(w));
         };
-        row(pages[0], { 456, 572, 520, 108 });
+        row(pages[0], { 472, 584, 208, 120 });
         row(pages[1], { 456, 480, 520, 130 });
         for (auto& group : effects) row(group, { 456, 622, 520, 100 });
-        const bool eq = tab == 1 && effect == 0;   // el EQ no tiene perillas: usa todo el alto
-        graph.setBounds(456, tab == 1 ? 470 : 438, 520, eq ? 246 : tab == 1 ? 146 : 124);
+        graph.setBounds(456, tab == 1 ? 470 : 438, 520, tab == 1 ? 146 : 124);
     }
 
     void refresh()
@@ -1375,6 +1433,7 @@ private:
         for (int i = 0; i < maxLayers; ++i)
         {
             chips[i].setVisible(i < p.numLayers);
+            chips[i].setButtonText(i == crossed ? juce::String::fromUTF8("\xc3\x97") : juce::String(i + 1));
             chips[i].setToggleState(i == layer, juce::dontSendNotification);
             chips[i].setColour(juce::TextButton::buttonOnColourId, colour);
         }
@@ -1385,6 +1444,7 @@ private:
             fxTabs[i].setToggleState(i == effect, juce::dontSendNotification);
             fxTabs[i].setColour(juce::TextButton::buttonOnColourId, colour);
             fxTabs[i].setColour(juce::TextButton::textColourOffId, effectActive(i) ? colour : ui::dim);
+            fxTabs[i].setAlpha(p.v[FxOn + i] > 0.5f ? 1.0f : 0.4f);
             for (auto* k : effects[i]) { k->setVisible(tab == 1 && i == effect); k->refresh(); }
         }
         for (int i = 0; i < 2; ++i)

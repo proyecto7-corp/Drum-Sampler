@@ -47,7 +47,8 @@ Después reescanea los plugins en tu DAW.
 - **Color**: elige cualquier color para el pad.
 - **Nota MIDI**: elígela en la lista, o pulsa "Detectar MIDI" y toca la nota en tu controlador.
   Si otro pad la usaba, los dos intercambian notas. Por defecto van de 36 a 99.
-- Grupo corte: los pads con el mismo número (1 a 8) se cortan entre sí (hi-hats).
+- **Choke**: los pads con el mismo número (1 a 8) se cortan entre sí (hi-hats); con número, el pad también
+  se corta a sí mismo. En 0 los golpes se superponen.
 - Doble clic en una perilla la restablece.
 
 ## Curva, EQ, MIDI, color y velocity
@@ -73,6 +74,14 @@ Después reescanea los plugins en tu DAW.
   Las gráficas se mueven con el audio del pad seleccionado.
 - **Ctrl+Z** deshace y **Ctrl+Y** (o Ctrl+Shift+Z) rehace. Si el DAW se queda con esas teclas,
   usa las flechas de la barra superior.
+
+## Efectos, capas y exportar
+
+- Un segundo clic en el nombre del efecto seleccionado lo desactiva o activa sin perder sus ajustes.
+- Cada efecto tiene **Gain** (-12 a +12 dB).
+- Clic derecho en un número de capa: aparece una **×**; un clic sobre ella elimina la muestra.
+- Arrastra un pad (o un número de capa) **fuera de la ventana** para llevar el archivo al DAW o al
+  escritorio. Se copia el archivo original, sin efectos ni recortes.
 
 ## Limitaciones de esta versión
 
