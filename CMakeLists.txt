@@ -29,5 +29,5 @@ target_compile_definitions(PadForge PUBLIC
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0
     JUCE_USE_XRANDR=0 JUCE_USE_XINERAMA=0 JUCE_USE_XCURSOR=0 JUCE_USE_XINPUT=0)
 target_link_libraries(PadForge
-    PRIVATE juce::juce_audio_processors juce::juce_audio_formats juce::juce_gui_basics
+    PRIVATE juce::juce_audio_processors juce::juce_audio_formats juce::juce_gui_extra
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)

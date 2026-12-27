@@ -37,10 +37,16 @@ Después reescanea los plugins en tu DAW.
 - Cada capa tiene volumen y tono propios. Inicio, final y envolvente son comunes al pad.
 - Pestaña **Humanizar**: Velocity, Pitch (±2 st), Time (retraso hasta 30 ms), Pan y
   S Start (desplaza el inicio hasta 10 %). En 0 no hay variación.
-- Pestaña **Efectos**, por pad y en este orden fijo: distorsión, filtro, EQ de 4 bandas,
+- Pestaña **Efectos**, por pad y en este orden fijo: distorsión, filtro, EQ de 6 bandas,
   transient y compresor. El compresor actúa al bajar el Umbral o subir el Makeup.
-- Los pads responden a las notas MIDI 36 a 99. Clic en un pad para escucharlo.
-- Panel inferior: **Forma** (ataque y release), **Humanizar** y **Efectos**, cada efecto con su grafica.
+- **Curva de volumen** (sobre la onda, entre S y E): doble clic crea un punto, se arrastra,
+  clic derecho lo borra y los círculos huecos curvan cada tramo. "Reiniciar curva" la deja plana.
+- **Mono** e **Inv. fase** se aplican a la capa elegida.
+- **EQ** de 6 bandas (1 y 6 son shelf): arrastra los puntos, rueda del mouse para el ancho
+  (bandas 2 a 5) y doble clic para reiniciar. El fondo muestra el espectro de la primera capa.
+- **Color**: elige cualquier color para el pad.
+- **Nota MIDI**: elígela en la lista, o pulsa "Detectar MIDI" y toca la nota en tu controlador.
+  Si otro pad la usaba, los dos intercambian notas. Por defecto van de 36 a 99.
 - Grupo corte: los pads con el mismo número (1 a 8) se cortan entre sí (hi-hats).
 - Doble clic en una perilla la restablece.
 

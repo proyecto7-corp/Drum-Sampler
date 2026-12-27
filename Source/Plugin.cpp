@@ -1,7 +1,7 @@
 // PadForge: sampler de percusion de 64 pads (VST3).
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_formats/juce_audio_formats.h>
-#include <juce_gui_basics/juce_gui_basics.h>
+#include <juce_gui_extra/juce_gui_extra.h>
 
 constexpr int numPads = 64, padsPerBank = 16, firstNote = 36, maxVoices = 128, maxLayers = 16, chunk = 512;
 constexpr float pi = juce::MathConstants<float>::pi;
@@ -18,7 +18,7 @@ enum {
     Volume, Pan, Pitch, Attack, Release, Start, End, Choke, Gate, Reverse, Mode,
     HumVel, HumPitch, HumTime, HumPan, HumStart,
     FiltType, Cutoff, Reso, DistType, Drive,
-    EqLow, EqLowMid, EqHighMid, EqHigh,
+    EqGain, EqFreq = EqGain + 6, EqQ = EqFreq + 6, EqEnd = EqQ + 5,
     Thresh, Ratio, CompAtk, CompRel, Makeup, TransAtk, TransSus,
     numSettings };
 static const Setting settings[numSettings] = {
@@ -34,8 +34,24 @@ static const Setting settings[numSettings] = {
     { "ftype", "Filtro", 0, 3, 0, 1 },             { "cut", "Corte (Hz)", 40, 20000, 20000, 1 },
     { "res", "Resonancia", 0.5f, 8, 0.707f, 0.001f },
     { "dtype", "Distorsion", 0, 3, 0, 1 },         { "drive", "Drive (dB)", 0, 36, 12, 0.1f },
-    { "eq1", "EQ 100 Hz", -18, 18, 0, 0.1f },      { "eq2", "EQ 500 Hz", -18, 18, 0, 0.1f },
-    { "eq3", "EQ 2.5 kHz", -18, 18, 0, 0.1f },     { "eq4", "EQ 8 kHz", -18, 18, 0, 0.1f },
+    { "eq1", "EQ 1", -18, 18, 0, 0.1f },
+    { "eq2", "EQ 2", -18, 18, 0, 0.1f },
+    { "eq3", "EQ 3", -18, 18, 0, 0.1f },
+    { "eq4", "EQ 4", -18, 18, 0, 0.1f },
+    { "eq5", "EQ 5", -18, 18, 0, 0.1f },
+    { "eq6", "EQ 6", -18, 18, 0, 0.1f },
+    { "eqf1", "Frec 1", 20, 20000, 60, 1 },
+    { "eqf2", "Frec 2", 20, 20000, 200, 1 },
+    { "eqf3", "Frec 3", 20, 20000, 600, 1 },
+    { "eqf4", "Frec 4", 20, 20000, 2000, 1 },
+    { "eqf5", "Frec 5", 20, 20000, 6000, 1 },
+    { "eqf6", "Frec 6", 20, 20000, 12000, 1 },
+    { "eqq1", "Q 1", 0.3f, 10, 0.9f, 0.01f },
+    { "eqq2", "Q 2", 0.3f, 10, 0.9f, 0.01f },
+    { "eqq3", "Q 3", 0.3f, 10, 0.9f, 0.01f },
+    { "eqq4", "Q 4", 0.3f, 10, 0.9f, 0.01f },
+    { "eqq5", "Q 5", 0.3f, 10, 0.9f, 0.01f },
+    { "eqq6", "Q 6", 0.3f, 10, 0.9f, 0.01f },
     { "thr", "Umbral (dB)", -48, 0, 0, 0.1f },     { "ratio", "Ratio", 1, 20, 4, 0.1f },
     { "catk", "Comp atk (ms)", 0.1f, 100, 10, 0.1f }, { "crel", "Comp rel (ms)", 10, 1000, 100, 1 },
     { "makeup", "Makeup (dB)", 0, 24, 0, 0.1f },
@@ -46,7 +62,39 @@ struct Layer
     Sample::Ptr sample;            // nullptr si el archivo no se encontro
     juce::String path;
     std::atomic<float> vol { 0 }, pitch { 0 };
-    void copyFrom(const Layer& o) { sample = o.sample; path = o.path; vol = o.vol.load(); pitch = o.pitch.load(); }
+    std::atomic<bool> mono { false }, invert { false };
+    void copyFrom(const Layer& o) { sample = o.sample; path = o.path; vol = o.vol.load(); pitch = o.pitch.load(); mono = o.mono.load(); invert = o.invert.load(); }
+};
+
+// Curva de volumen entre S y E: puntos libres (x, y en 0..1) y curvatura de cada tramo
+struct Envelope
+{
+    static constexpr int maxPoints = 32;
+    int n = 2;
+    float x[maxPoints] { 0, 1 }, y[maxPoints] { 1, 1 }, c[maxPoints] {};
+    float at(float u) const
+    {
+        int i = 0;
+        while (i < n - 2 && u > x[i + 1]) ++i;
+        const float width = x[i + 1] - x[i];
+        float t = width > 1.0e-6f ? juce::jlimit(0.0f, 1.0f, (u - x[i]) / width) : 1.0f;
+        if (std::abs(c[i]) > 0.001f) t = std::pow(t, std::pow(2.0f, c[i] * 3.0f));
+        return y[i] + (y[i + 1] - y[i]) * t;
+    }
+    void insert(float px, float py)
+    {
+        if (n >= maxPoints) return;
+        int i = 1;
+        while (i < n - 1 && x[i] < px) ++i;
+        for (int k = n; k > i; --k) { x[k] = x[k - 1]; y[k] = y[k - 1]; c[k] = c[k - 1]; }
+        x[i] = px; y[i] = py; c[i] = 0; c[i - 1] = 0; ++n;
+    }
+    void remove(int i)
+    {
+        if (i <= 0 || i >= n - 1) return;   // los extremos no se borran
+        for (int k = i; k < n - 1; ++k) { x[k] = x[k + 1]; y[k] = y[k + 1]; c[k] = c[k + 1]; }
+        --n;
+    }
 };
 
 struct Pad
@@ -54,8 +102,11 @@ struct Pad
     std::atomic<float> v[numSettings];
     Layer layers[maxLayers];       // protegido por Processor::lock
     int numLayers = 0, next = 0, last = -1;
+    Envelope env;                        // protegido por Processor::lock
+    std::atomic<int> note { 0 };
+    std::atomic<juce::uint32> colour { 0 };   // 0 = color por defecto
     Pad() { reset(); }
-    void reset() { for (int i = 0; i < numSettings; ++i) v[i] = settings[i].def; }
+    void reset() { for (int i = 0; i < numSettings; ++i) v[i] = settings[i].def; env = Envelope(); }
 };
 
 struct Voice
@@ -83,14 +134,25 @@ struct PadFx
             z2[c] = b2 * x - a2 * y;
             return y;
         }
-        void peak(double freq, double rate, float db)
+        void shelf(double freq, double rate, float db, bool high)
         {
             const float A = std::pow(10.0f, db / 40.0f), w = 2.0f * pi * (float) juce::jmin(freq, rate * 0.45) / (float) rate;
-            const float al = std::sin(w) / 1.8f, c = std::cos(w), a0 = 1.0f + al / A;
+            const float c = std::cos(w), k = 2.0f * std::sqrt(A) * std::sin(w) * 0.7071f, m = high ? -1.0f : 1.0f;
+            const float a0 = (A + 1) + m * (A - 1) * c + k;
+            b0 = A * ((A + 1) - m * (A - 1) * c + k) / a0;
+            b1 = m * 2 * A * ((A - 1) - m * (A + 1) * c) / a0;
+            b2 = A * ((A + 1) - m * (A - 1) * c - k) / a0;
+            a1 = -m * 2 * ((A - 1) + m * (A + 1) * c) / a0;
+            a2 = ((A + 1) + m * (A - 1) * c - k) / a0;
+        }
+        void peak(double freq, double rate, float db, float q)
+        {
+            const float A = std::pow(10.0f, db / 40.0f), w = 2.0f * pi * (float) juce::jmin(freq, rate * 0.45) / (float) rate;
+            const float al = std::sin(w) / (2.0f * q), c = std::cos(w), a0 = 1.0f + al / A;
             b0 = (1.0f + al * A) / a0; b1 = a1 = -2.0f * c / a0; b2 = (1.0f - al * A) / a0; a2 = (1.0f - al / A) / a0;
         }
     };
-    Biquad eq[4];
+    Biquad eq[6];
     float ic1[2] {}, ic2[2] {}, comp = 0, fast = 0, slow = 0, tail = 0;
     int remaining = 0;   // muestras de cola que faltan por procesar
 
@@ -130,12 +192,13 @@ struct PadFx
                     ch[c][n] = type == 1 ? v2 : type == 2 ? x - k * v1 - v2 : v1;
                 }
         }
-        static const double freqs[4] = { 100, 500, 2500, 8000 };
-        for (int b = 0; b < 4; ++b)
+        for (int b = 0; b < 6; ++b)
         {
-            const float db = p.v[EqLow + b].load();
+            const float db = p.v[EqGain + b].load();
             if (std::abs(db) < 0.05f) continue;
-            eq[b].peak(freqs[b], rate, db);
+            const float freq = p.v[EqFreq + b].load();
+            if (b == 0 || b == 5) eq[b].shelf(freq, rate, db, b == 5);
+            else eq[b].peak(freq, rate, db, p.v[EqQ + b].load());
             for (int c = 0; c < 2; ++c)
                 for (int n = 0; n < count; ++n) ch[c][n] = eq[b].tick(ch[c][n], c);
         }
@@ -177,11 +240,22 @@ public:
     Processor() : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true))
     {
         formats.registerBasicFormats();
+        for (int i = 0; i < numPads; ++i) pads[i].note = firstNote + i;
     }
 
     Pad pads[numPads];
     std::atomic<juce::uint64> uiTriggers { 0 }, hits { 0 };   // hits: para iluminar los pads
     std::atomic<float> master { 0.0f };
+    std::atomic<int> learnPad { -1 };   // pad que espera una nota MIDI
+
+    // asigna la nota; el pad que la tenia recibe la anterior
+    void setNote(int pad, int note)
+    {
+        const int old = pads[pad].note.load();
+        for (int i = 0; i < numPads; ++i) if (i != pad && pads[i].note.load() == note) pads[i].note = old;
+        pads[pad].note = note;
+    }
+    void setEnvelope(int pad, const Envelope& e) { const juce::SpinLock::ScopedLockType sl(lock); pads[pad].env = e; }
     juce::AudioFormatManager formats;
     juce::ChangeBroadcaster changed;
 
@@ -214,13 +288,18 @@ public:
             const int t = juce::jlimit(done, out.getNumSamples(), meta.samplePosition);
             render(out, done, t - done);
             done = t;
-            const int pad = m.getNoteNumber() - firstNote;
             if (m.isAllSoundOff() || m.isAllNotesOff()) { for (auto& v : voices) v.stop(); }
-            else if (pad >= 0 && pad < numPads)
+            else if (m.isNoteOnOrOff())
             {
-                if (m.isNoteOn()) noteOn(pad, m.getFloatVelocity());
-                else if (m.isNoteOff() && pads[pad].v[Gate] > 0.5f)
-                    for (auto& v : voices) if (v.pad == pad) v.releasing = true;
+                const int learn = learnPad.load();
+                if (m.isNoteOn() && learn >= 0) { setNote(learn, m.getNoteNumber()); learnPad = -1; }
+                for (int pad = 0; pad < numPads; ++pad)
+                {
+                    if (pads[pad].note.load() != m.getNoteNumber()) continue;
+                    if (m.isNoteOn()) noteOn(pad, m.getFloatVelocity());
+                    else if (pads[pad].v[Gate] > 0.5f)
+                        for (auto& v : voices) if (v.pad == pad) v.releasing = true;
+                }
             }
         }
         render(out, done, out.getNumSamples() - done);
@@ -253,7 +332,7 @@ public:
     void clearPad(int pad)
     {
         while (pads[pad].numLayers > 0) removeLayer(pad, 0);
-        pads[pad].reset();
+        { const juce::SpinLock::ScopedLockType sl(lock); pads[pad].reset(); }
         changed.sendChangeMessage();
     }
 
@@ -266,6 +345,16 @@ public:
         {
             auto* e = xml.createNewChildElement("pad");
             e->setAttribute("n", i);
+            e->setAttribute("note", pads[i].note.load());
+            e->setAttribute("colour", juce::String::toHexString((int) pads[i].colour.load()));
+            const auto& env = pads[i].env;
+            for (int k = 0; k < env.n; ++k)
+            {
+                auto* pt = e->createNewChildElement("point");
+                pt->setAttribute("x", (double) env.x[k]);
+                pt->setAttribute("y", (double) env.y[k]);
+                pt->setAttribute("c", (double) env.c[k]);
+            }
             for (int k = 0; k < numSettings; ++k) e->setAttribute(settings[k].id, (double) pads[i].v[k].load());
             for (int j = 0; j < pads[i].numLayers; ++j)
             {
@@ -273,6 +362,8 @@ public:
                 l->setAttribute("file", pads[i].layers[j].path);
                 l->setAttribute("vol", (double) pads[i].layers[j].vol.load());
                 l->setAttribute("pitch", (double) pads[i].layers[j].pitch.load());
+                l->setAttribute("mono", (int) pads[i].layers[j].mono.load());
+                l->setAttribute("inv", (int) pads[i].layers[j].invert.load());
             }
         }
         copyXmlToBinary(xml, dest);
@@ -282,7 +373,7 @@ public:
         auto xml = getXmlFromBinary(data, size);
         if (xml == nullptr || ! xml->hasTagName("PadForge")) return;
         master = (float) juce::jlimit(-48.0, 12.0, xml->getDoubleAttribute("master"));
-        for (int i = 0; i < numPads; ++i) clearPad(i);
+        for (int i = 0; i < numPads; ++i) { clearPad(i); pads[i].note = firstNote + i; pads[i].colour = 0; }
         for (auto* e : xml->getChildIterator())
         {
             const int i = e->getIntAttribute("n", -1);
@@ -290,13 +381,30 @@ public:
             for (int k = 0; k < numSettings; ++k)
                 pads[i].v[k] = juce::jlimit(settings[k].min, settings[k].max,
                                             (float) e->getDoubleAttribute(settings[k].id, settings[k].def));
+            pads[i].note = juce::jlimit(0, 127, e->getIntAttribute("note", firstNote + i));
+            pads[i].colour = (juce::uint32) e->getStringAttribute("colour").getHexValue32();
+            Envelope env;
+            int points = 0;
             for (auto* l : e->getChildIterator())
             {
+                if (l->hasTagName("point"))
+                {
+                    if (points >= Envelope::maxPoints) continue;
+                    env.x[points] = juce::jlimit(0.0f, 1.0f, (float) l->getDoubleAttribute("x"));
+                    env.y[points] = juce::jlimit(0.0f, 1.0f, (float) l->getDoubleAttribute("y"));
+                    env.c[points] = juce::jlimit(-1.0f, 1.0f, (float) l->getDoubleAttribute("c"));
+                    ++points;
+                    continue;
+                }
                 const auto path = l->getStringAttribute("file");
                 if (pads[i].numLayers >= maxLayers || ! juce::File::isAbsolutePath(path)) continue;
                 addLayer(i, read(juce::File(path)), path,
                          (float) l->getDoubleAttribute("vol"), (float) l->getDoubleAttribute("pitch"));
+                auto& layer = pads[i].layers[pads[i].numLayers - 1];
+                layer.mono = l->getIntAttribute("mono") != 0;
+                layer.invert = l->getIntAttribute("inv") != 0;
             }
+            if (points >= 2) { env.n = points; setEnvelope(i, env); }
         }
         changed.sendChangeMessage();
     }
@@ -339,7 +447,7 @@ private:
         {
             const juce::SpinLock::ScopedLockType sl(lock);
             auto& l = pads[pad].layers[pads[pad].numLayers];
-            l.sample = s; l.path = path; l.vol = vol; l.pitch = pitch;
+            l.sample = s; l.path = path; l.vol = vol; l.pitch = pitch; l.mono = false; l.invert = false;
             ++pads[pad].numLayers;
         }
         changed.sendChangeMessage();
@@ -441,7 +549,9 @@ private:
         const double first = reverse ? regionStart : regionStart + skip;
         const double step = std::pow(2.0, (p.v[Pitch].load() + p.layers[v.layer].pitch.load() + v.pitchOffset) / 12.0)
                             * v.sample->rate / rate;
-        const float gain = juce::Decibels::decibelsToGain(p.layers[v.layer].vol.load()) * v.velocity;
+        const auto& layer = p.layers[v.layer];
+        const bool mono = layer.mono.load() && data.getNumChannels() > 1;
+        const float gain = juce::Decibels::decibelsToGain(layer.vol.load()) * v.velocity * (layer.invert.load() ? -1.0f : 1.0f);
         const float angle = (juce::jlimit(-1.0f, 1.0f, p.v[Pan].load() + v.panOffset) + 1.0f) * pi * 0.25f;
         const float panGain[2] = { std::cos(angle) * 1.41421356f, std::sin(angle) * 1.41421356f };
         const float attack = p.v[Attack].load(), release = p.v[Release].load();
@@ -470,11 +580,18 @@ private:
             const double at = reverse ? first + span - v.pos : first + v.pos;
             const int i0 = juce::jlimit(0, len - 1, (int) at), i1 = juce::jmin(len - 1, i0 + 1);
             const float frac = (float) juce::jlimit(0.0, 1.0, at - i0);
+            const float shape = gain * p.env.at((float) ((v.pos + skip) / region));
             for (int ch = 0; ch < 2; ++ch)
             {
                 const auto* src = data.getReadPointer(juce::jmin(ch, data.getNumChannels() - 1));
-                const float x = src[i0] + frac * (src[i1] - src[i0]);
-                scratch.addSample(ch, n, x * gain * panGain[ch] * v.env * fade);
+                float x = src[i0] + frac * (src[i1] - src[i0]);
+                if (mono)
+                {
+                    const auto* a = data.getReadPointer(0);
+                    const auto* b = data.getReadPointer(1);
+                    x = 0.5f * (a[i0] + b[i0] + frac * (a[i1] - a[i0] + b[i1] - b[i0]));
+                }
+                scratch.addSample(ch, n, x * shape * panGain[ch] * v.env * fade);
             }
             v.pos += step;
         }
