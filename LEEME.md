@@ -29,7 +29,9 @@ Después reescanea los plugins en tu DAW.
 ## Uso
 
 - Arrastra una o varias muestras sobre un pad: se agregan como capas (máximo 16).
-  "Quitar" elimina la capa elegida y "Vaciar pad" borra todo.
+  "Quitar capa" elimina la elegida (los botones 1, 2, 3... eligen capa).
+  Clic derecho en un pad: agregar muestras o vaciarlo.
+- Arrastra los marcadores **S** y **E** sobre la onda para fijar inicio y final.
 - Modo de capas: **All Tight** (suenan todas a la vez), **Round Robin** (una por golpe, en orden)
   o **Random** (al azar, sin repetir la anterior).
 - Cada capa tiene volumen y tono propios. Inicio, final y envolvente son comunes al pad.
@@ -38,6 +40,7 @@ Después reescanea los plugins en tu DAW.
 - Pestaña **Efectos**, por pad y en este orden fijo: distorsión, filtro, EQ de 4 bandas,
   transient y compresor. El compresor actúa al bajar el Umbral o subir el Makeup.
 - Los pads responden a las notas MIDI 36 a 99. Clic en un pad para escucharlo.
+- Panel inferior: **Forma** (ataque y release), **Humanizar** y **Efectos**, cada efecto con su grafica.
 - Grupo corte: los pads con el mismo número (1 a 8) se cortan entre sí (hi-hats).
 - Doble clic en una perilla la restablece.
 
