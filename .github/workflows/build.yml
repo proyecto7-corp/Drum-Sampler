@@ -1,5 +1,7 @@
 name: Compilar VST3
 on: [push, workflow_dispatch]
+permissions:
+  contents: write
 jobs:
   build:
     strategy:
@@ -15,3 +17,13 @@ jobs:
         with:
           name: PadForge-${{ runner.os }}
           path: build/PadForge_artefacts/Release/VST3/
+      - name: Publicar descarga directa
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: build-${{ github.run_number }}
+        run: |
+          zip="$PWD/PadForge-$RUNNER_OS.zip"
+          (cd build/PadForge_artefacts/Release/VST3 && cmake -E tar cf "$zip" --format=zip PadForge.vst3)
+          gh release create "$TAG" --title "PadForge $TAG" --notes "Descarga PadForge-Windows.zip o PadForge-macOS.zip" --target "$GITHUB_SHA" || true
+          gh release upload "$TAG" "$zip" --clobber
