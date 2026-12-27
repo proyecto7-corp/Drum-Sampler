@@ -50,12 +50,24 @@ Después reescanea los plugins en tu DAW.
 - Grupo corte: los pads con el mismo número (1 a 8) se cortan entre sí (hi-hats).
 - Doble clic en una perilla la restablece.
 
+## Curva, EQ, MIDI, color y velocity
+
+- **Curva de volumen** (sobre la onda, entre S y E): doble clic crea un punto, se arrastra para moverlo,
+  clic derecho lo borra. El círculo hueco curva el tramo. "Reiniciar curva" la deja plana.
+- **Mono** e **Inv. fase** se aplican a la capa elegida.
+- **EQ**: arrastra los 6 puntos; la rueda cambia el ancho (puntos 2 a 5); doble clic reinicia.
+- **Filtro, perilla Curva**: pendiente del corte, de suave (0) a muy pronunciada (1).
+- **Color**, **Nota** y **Detectar MIDI**: color libre y cualquier nota por pad. Al detectar, toca la nota
+  en tu controlador. Si otro pad ya la usaba, intercambian las notas.
+- **Velocity por capa**: fija el rango de cada capa o pulsa "Repartir". Un golpe solo dispara las capas
+  cuyo rango lo incluye. Al hacer clic en un pad, más arriba suena más fuerte.
+
 ## Limitaciones de esta versión
 
 - El proyecto guarda las **rutas** de las muestras, no el audio: no muevas los archivos.
 - Las perillas no se pueden automatizar desde el DAW.
 - Cada muestra se limita a 60 segundos.
-- Sin secuenciador, slicer, capas por velocidad, delay/reverb ni salidas múltiples.
+- Sin secuenciador, slicer, delay/reverb ni salidas múltiples.
 
 ## Licencia
 

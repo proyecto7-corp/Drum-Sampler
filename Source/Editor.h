@@ -132,9 +132,10 @@ struct PadButton : public juce::Component
     bool selected = false, over = false;
     float flash = 0;
     juce::String name;
-    std::function<void()> onHit, onMenu;
+    std::function<void(float)> onHit;
+    std::function<void()> onMenu;
 
-    void mouseDown(const juce::MouseEvent& e) override { if (e.mods.isPopupMenu()) onMenu(); else onHit(); }
+    void mouseDown(const juce::MouseEvent& e) override { if (e.mods.isPopupMenu()) onMenu(); else onHit(juce::jlimit(0.05f, 1.0f, 1.0f - e.position.y / getHeight())); }
     void paint(juce::Graphics& g) override
     {
         const auto r = getLocalBounds().toFloat().reduced(3.0f);
@@ -310,14 +311,14 @@ struct Wave : public juce::Component
     }
 };
 
-// Grafica del efecto o de la envolvente seleccionada
+// Grafica de la envolvente y de cada efecto. En el EQ los puntos se arrastran.
 struct Graph : public juce::Component
 {
-    enum Kind { Envelope, Distortion, Filter, Eq, Transient, Comp };
-    Graph(Processor& p, const int& sel) : proc(p), selected(sel) {}
+    enum Kind { Shape, Distortion, Filter, Eq, Transient, Comp };
+    Graph(Processor& p, const int& sel, const int& lay) : proc(p), selected(sel), layer(lay) {}
     Processor& proc;
-    const int& selected;
-    Kind kind = Envelope;
+    const int &selected, &layer;
+    Kind kind = Shape;
     std::function<void()> onEdit;
     int band = -1;
 
@@ -338,7 +339,7 @@ struct Graph : public juce::Component
             if (node(b).getDistanceFrom(p) < distance) { best = b; distance = node(b).getDistanceFrom(p); }
         return best;
     }
-    void mouseDown(const juce::MouseEvent& e) override { band = kind == Eq ? nodeAt(e.position) : -1; }
+    void mouseDown(const juce::MouseEvent& e) override { band = kind == Eq ? nodeAt(e.position) : -1; repaint(); }
     void mouseDrag(const juce::MouseEvent& e) override
     {
         if (band < 0) return;
@@ -360,20 +361,19 @@ struct Graph : public juce::Component
         if (b < 1 || b > 4) return;   // los extremos son shelf
         auto& q = proc.pads[selected].v[EqQ + b];
         q = juce::jlimit(0.3f, 10.0f, q.load() * std::pow(2.0f, wheel.deltaY * 2.0f));
+        band = b;
         onEdit();
     }
 
-    // espectro de la muestra, como referencia detras del EQ
-    void paintSpectrum(juce::Graphics& g)
+    const Sample* current() const
     {
         const auto& p = proc.pads[selected];
-        if (p.numLayers == 0 || p.layers[0].sample == nullptr) return;
-        const auto& sample = *p.layers[0].sample;
-        constexpr int size = 4096;
-        std::vector<std::complex<float>> a(size);
-        const int n = juce::jmin(size, sample.data.getNumSamples());
-        for (int i = 0; i < n; ++i) a[(size_t) i] = sample.data.getSample(0, i);
-        for (int i = 1, j = 0; i < size; ++i)   // FFT radix-2
+        return layer >= 0 && layer < p.numLayers ? p.layers[layer].sample.get() : nullptr;
+    }
+    static void fft(std::vector<std::complex<float>>& a)   // radix-2
+    {
+        const int size = (int) a.size();
+        for (int i = 1, j = 0; i < size; ++i)
         {
             int bit = size >> 1;
             for (; j & bit; bit >>= 1) j ^= bit;
@@ -394,42 +394,68 @@ struct Graph : public juce::Component
                 }
             }
         }
-        juce::Path path;
-        path.startNewSubPath(8.0f, (float) getHeight() - 4);
-        for (int x = 8; x < getWidth() - 8; x += 2)
-        {
-            const int lo = juce::jlimit(1, size / 2, (int) (xToFreq((float) x) * size / sample.rate));
-            const int hi = juce::jlimit(lo, size / 2, (int) (xToFreq((float) x + 2) * size / sample.rate));
-            float peak = 0;
-            for (int k = lo; k <= hi; ++k) peak = juce::jmax(peak, std::abs(a[(size_t) k]));
-            const float level = juce::jlimit(0.0f, 1.0f, (juce::Decibels::gainToDecibels(peak / (size / 4)) + 80) / 80);
-            path.lineTo((float) x, getHeight() - 4 - level * (getHeight() - 12));
-        }
-        path.lineTo(getWidth() - 8.0f, (float) getHeight() - 4);
-        g.setColour(padColour(proc, selected).withAlpha(0.2f));
-        g.fillPath(path);
     }
-
-    // respuesta del efecto a una senal de prueba, medida con el mismo codigo que suena
-    float response(float freq) const
+    // respuesta en frecuencia medida con el mismo codigo que suena
+    std::vector<std::complex<float>> response() const
     {
         Pad probe;
         const auto& v = proc.pads[selected].v;
-        const int first = kind == Filter ? (int) FiltType : (int) EqGain, last = kind == Filter ? (int) Reso : (int) EqEnd;
+        const int first = kind == Filter ? (int) FiltType : (int) EqGain, last = kind == Filter ? (int) Slope : (int) EqEnd;
         for (int k = first; k <= last; ++k) probe.v[k] = v[k].load();
-        PadFx fx;
-        float left[4096] {}, right[4096] {};
+        std::vector<float> left(4096), right(4096);
         left[0] = 1.0f;
-        float* ch[2] = { left, right };
+        float* ch[2] = { left.data(), right.data() };
+        PadFx fx;
         fx.process(probe, ch, 4096, 44100.0);
-        double re = 0, im = 0;
-        for (int n = 0; n < 4096; ++n)
+        std::vector<std::complex<float>> h(left.begin(), left.end());
+        fft(h);
+        return h;
+    }
+    void paintSpectrum(juce::Graphics& g)   // espectro de la muestra, como referencia
+    {
+        const auto* sample = current();
+        if (sample == nullptr) return;
+        std::vector<std::complex<float>> a(4096);
+        const int n = juce::jmin(4096, sample->data.getNumSamples());
+        for (int i = 0; i < n; ++i) a[(size_t) i] = sample->data.getSample(0, i);
+        fft(a);
+        juce::Path path;
+        path.startNewSubPath(8.0f, getHeight() - 4.0f);
+        for (int x = 8; x < getWidth() - 8; x += 2)
         {
-            const double a = juce::MathConstants<double>::twoPi * freq * n / 44100.0;
-            re += left[n] * std::cos(a);
-            im -= left[n] * std::sin(a);
+            const int lo = juce::jlimit(1, 2047, (int) (xToFreq((float) x) * 4096 / sample->rate));
+            const int hi = juce::jlimit(lo, 2047, (int) (xToFreq((float) x + 2) * 4096 / sample->rate));
+            float peak = 0;
+            for (int k = lo; k <= hi; ++k) peak = juce::jmax(peak, std::abs(a[(size_t) k]));
+            const float level = juce::jlimit(0.0f, 1.0f, (juce::Decibels::gainToDecibels(peak / 1024.0f) + 80) / 80);
+            path.lineTo((float) x, getHeight() - 4 - level * (getHeight() - 12));
         }
-        return juce::Decibels::gainToDecibels((float) std::sqrt(re * re + im * im));
+        path.lineTo(getWidth() - 8.0f, getHeight() - 4.0f);
+        g.setColour(padColour(proc, selected).withAlpha(0.18f));
+        g.fillPath(path);
+    }
+
+    // curva con relleno degradado y brillo
+    void stroke(juce::Graphics& g, const juce::Path& path, float baseline) const
+    {
+        const auto colour = padColour(proc, selected);
+        const auto bounds = path.getBounds();
+        auto area = path;
+        area.lineTo(bounds.getRight(), baseline);
+        area.lineTo(bounds.getX(), baseline);
+        area.closeSubPath();
+        g.setGradientFill({ colour.withAlpha(0.35f), 0, 0, colour.withAlpha(0.06f), 0, (float) getHeight(), false });
+        g.fillPath(area);
+        g.setColour(colour.withAlpha(0.25f));
+        g.strokePath(path, juce::PathStrokeType(7.0f));
+        g.setColour(colour);
+        g.strokePath(path, juce::PathStrokeType(2.2f));
+    }
+    static void note(juce::Graphics& g, const juce::String& t, float x, float y, float w = 100)
+    {
+        g.setColour(dim);
+        g.setFont(font(10.0f));
+        g.drawText(t, juce::Rectangle<float>(x, y, w, 12.0f), juce::Justification::left);
     }
 
     void paint(juce::Graphics& g) override
@@ -437,73 +463,153 @@ struct Graph : public juce::Component
         panel(g, getLocalBounds(), well);
         const auto r = getLocalBounds().toFloat().reduced(8.0f);
         const auto& v = proc.pads[selected].v;
-        g.setColour(line);
-        for (int i = 1; i < 4; ++i)
-        {
-            g.drawHorizontalLine((int) (r.getY() + r.getHeight() * i / 4), r.getX(), r.getRight());
-            g.drawVerticalLine((int) (r.getX() + r.getWidth() * i / 4), r.getY(), r.getBottom());
-        }
-        if (kind == Eq) paintSpectrum(g);
+        const auto colour = padColour(proc, selected);
         juce::Path path;
-        const int points = 90;
-        for (int i = 0; i <= points; ++i)
+        bool started = false;   // Path::isEmpty no sirve: es true hasta la primera linea
+        const auto add = [&](float x, float y)
         {
-            const float t = (float) i / points;
-            float y = 0;   // 0 abajo, 1 arriba
-            if (kind == Eq)
-            {
-                const float x = 8 + t * (getWidth() - 16);
-                const float py = juce::jlimit(2.0f, getHeight() - 2.0f, dbToY(response(xToFreq(x))));
-                if (i == 0) path.startNewSubPath(x, py); else path.lineTo(x, py);
-                continue;
-            }
-            if (kind == Filter)
-                y = 0.5f + response(30.0f * std::pow(600.0f, t)) / 48.0f;
-            else if (kind == Distortion)
-            {
-                const int type = juce::roundToInt(v[DistType].load());
-                const float drive = juce::Decibels::decibelsToGain(v[Drive].load());
-                const float x = (t * 2 - 1) * (type == 0 ? 1.0f : drive);
-                const float out = type == 1 ? std::tanh(x) : type == 2 ? juce::jlimit(-1.0f, 1.0f, x) : type == 3 ? std::sin(x) : x;
-                y = 0.5f + out * 0.45f;
-            }
-            else if (kind == Comp)
-            {
-                const float in = -48 + 48 * t, over = juce::jmax(0.0f, in - v[Thresh].load());
-                const float out = in - over * (1 - 1 / v[Ratio].load()) + v[Makeup].load();
-                y = (out + 48) / 60.0f;
-            }
-            else   // envolvente y transient: dibujo orientativo
-            {
-                const float attack = kind == Envelope ? 0.02f + v[Attack].load() / 2 * 0.4f : 0.08f;
-                const float release = kind == Envelope ? 0.02f + v[Release].load() / 4 * 0.4f : 0.0f;
-                if (kind == Envelope)
-                    y = t < attack ? t / attack * 0.85f : t > 1 - release ? (1 - t) / release * 0.85f : 0.85f;
-                else
-                {
-                    const float base = t < attack ? t / attack : std::exp(-(t - attack) * 4.0f);
-                    const float shape = t < 0.2f ? v[TransAtk].load() : v[TransSus].load();
-                    y = base * 0.6f * std::pow(2.0f, shape * 0.7f);
-                }
-            }
-            const float px = r.getX() + t * r.getWidth(), py = r.getBottom() - juce::jlimit(0.0f, 1.0f, y) * r.getHeight();
-            if (i == 0) path.startNewSubPath(px, py); else path.lineTo(px, py);
-        }
-        g.setColour(padColour(proc, selected));
-        g.strokePath(path, juce::PathStrokeType(2.5f));
-        if (kind != Eq) return;
-        g.setFont(font(11.0f, true));
-        for (int b = 0; b < 6; ++b)
+            y = juce::jlimit(r.getY(), r.getBottom(), y);
+            if (started) path.lineTo(x, y); else path.startNewSubPath(x, y);
+            started = true;
+        };
+
+        if (kind == Filter || kind == Eq)
         {
-            const auto dot = juce::Rectangle<float>(18, 18).withCentre(node(b));
-            g.setColour(std::abs(v[EqGain + b].load()) > 0.05f ? padColour(proc, selected) : line.brighter(0.4f));
-            g.fillEllipse(dot);
-            g.setColour(bg);
-            g.drawText(juce::String(b + 1), dot, juce::Justification::centred);
+            for (float f : { 100.0f, 1000.0f, 10000.0f })
+            {
+                g.setColour(line);
+                g.drawVerticalLine((int) freqToX(f), r.getY(), r.getBottom());
+                note(g, f < 500 ? "100 Hz" : f < 5000 ? "1 kHz" : "10 kHz", freqToX(f) + 3, r.getBottom() - 11);
+            }
+            for (float db : { 12.0f, 0.0f, -12.0f })
+            {
+                g.setColour(line);
+                g.drawHorizontalLine((int) dbToY(db), r.getX(), r.getRight());
+                note(g, juce::String((int) db) + " dB", r.getX(), dbToY(db) - 11);
+            }
+            if (kind == Eq) paintSpectrum(g);
+            const bool active = kind == Eq || v[FiltType] > 0.5f;
+            const auto h = active ? response() : std::vector<std::complex<float>>();
+            for (float x = 8; x <= getWidth() - 8.0f; x += 2)
+            {
+                const int bin = juce::jlimit(1, 2047, juce::roundToInt(xToFreq(x) * 4096 / 44100.0f));
+                add(x, dbToY(active ? juce::Decibels::gainToDecibels(std::abs(h[(size_t) bin])) : 0.0f));
+            }
+            stroke(g, path, kind == Eq ? dbToY(0) : r.getBottom());
+            if (kind != Eq) return;
+            g.setFont(font(11.0f, true));
+            for (int b = 0; b < 6; ++b)
+            {
+                const auto dot = juce::Rectangle<float>(18, 18).withCentre(node(b));
+                g.setColour(b == band ? text : std::abs(v[EqGain + b].load()) > 0.05f ? colour : line.brighter(0.5f));
+                g.fillEllipse(dot);
+                g.setColour(bg);
+                g.drawText(juce::String(b + 1), dot, juce::Justification::centred);
+            }
+            g.setColour(dim);
+            g.drawText(band < 0 ? juce::String("Arrastra los puntos  |  rueda: ancho (2 a 5)  |  doble clic: reiniciar")
+                                : juce::String(juce::roundToInt(v[EqFreq + band].load())) + " Hz   "
+                                      + juce::String(v[EqGain + band].load(), 1) + " dB",
+                       getLocalBounds().reduced(8, 4), juce::Justification::topRight);
         }
-        g.setColour(dim);
-        g.drawText("Arrastra los puntos  |  rueda: ancho (2 a 5)  |  doble clic: reiniciar",
-                   getLocalBounds().reduced(8, 4), juce::Justification::topLeft);
+        else if (kind == Distortion)
+        {
+            const int type = juce::roundToInt(v[DistType].load());
+            const float drive = type == 0 ? 1.0f : juce::Decibels::decibelsToGain(v[Drive].load());
+            const auto shape = [type](float x)
+            { return type == 1 ? std::tanh(x) : type == 2 ? juce::jlimit(-1.0f, 1.0f, x) : type == 3 ? std::sin(x) : x; };
+            // izquierda: curva entrada/salida. derecha: una onda antes (gris) y despues
+            const float split = r.getX() + r.getWidth() * 0.32f, mid = r.getCentreY(), h = r.getHeight() * 0.46f;
+            g.setColour(line);
+            g.drawVerticalLine((int) split, r.getY(), r.getBottom());
+            g.drawHorizontalLine((int) mid, r.getX(), r.getRight());
+            g.drawLine(r.getX(), r.getBottom(), split - 8, r.getY(), 1.0f);
+            for (int i = 0; i <= 100; ++i)
+                add(r.getX() + (split - 8 - r.getX()) * i / 100.0f, mid - shape((i / 50.0f - 1) * drive) * h);
+            g.setColour(colour);
+            g.strokePath(path, juce::PathStrokeType(2.2f));
+            path.clear();
+            started = false;
+            juce::Path clean;
+            for (int i = 0; i <= 300; ++i)
+            {
+                const float x = split + 8 + (r.getRight() - split - 8) * i / 300.0f, in = std::sin(i / 300.0f * 4 * pi) * 0.9f;
+                if (i == 0) clean.startNewSubPath(x, mid - in * h); else clean.lineTo(x, mid - in * h);
+                add(x, mid - shape(in * drive) * h);
+            }
+            g.setColour(dim.withAlpha(0.7f));
+            g.strokePath(clean, juce::PathStrokeType(1.0f));
+            stroke(g, path, mid);
+            note(g, "entrada / salida", r.getX(), r.getY());
+            note(g, "onda", split + 8, r.getY());
+        }
+        else if (kind == Comp)
+        {
+            const float thr = v[Thresh], side = r.getWidth() - 40;
+            const auto px = [&](float db) { return r.getX() + (db + 48) / 48 * side; };
+            const auto py = [&](float db) { return r.getBottom() - (db + 48) / 60 * r.getHeight(); };
+            g.setColour(line);
+            for (float db : { -36.0f, -24.0f, -12.0f })
+            {
+                g.drawVerticalLine((int) px(db), r.getY(), r.getBottom());
+                g.drawHorizontalLine((int) py(db), r.getX(), r.getX() + side);
+            }
+            g.drawLine(px(-48), py(-48), px(0), py(0), 1.0f);
+            for (int i = 0; i <= 120; ++i)
+            {
+                const float in = -48 + 0.4f * i, over = juce::jmax(0.0f, in - thr);
+                add(px(in), py(in - over * (1 - 1 / v[Ratio].load()) + v[Makeup].load()));
+            }
+            stroke(g, path, r.getBottom());
+            const float dashes[2] = { 4.0f, 4.0f };
+            g.setColour(text.withAlpha(0.7f));
+            g.drawDashedLine({ px(thr), r.getY(), px(thr), r.getBottom() }, dashes, 2);
+            note(g, "umbral " + juce::String(thr, 1) + " dB", juce::jmin(px(thr) + 4, r.getX() + side - 90), r.getY());
+            const float reduction = juce::jlimit(0.0f, 1.0f, -thr * (1 - 1 / v[Ratio].load()) / 48.0f);
+            const juce::Rectangle<float> meter(r.getRight() - 22, r.getY() + 14, 12, r.getHeight() - 14);
+            g.setColour(line);
+            g.fillRoundedRectangle(meter, 3.0f);
+            g.setColour(juce::Colour(0xffff6f61));
+            g.fillRoundedRectangle(meter.withHeight(meter.getHeight() * reduction), 3.0f);
+            note(g, "red.", r.getRight() - 26, r.getY(), 30);
+        }
+        else if (kind == Transient)   // la muestra antes (gris) y despues (color)
+        {
+            const auto* sample = current();
+            if (sample == nullptr) { note(g, "Carga una muestra", r.getX(), r.getY()); return; }
+            const auto& data = sample->data;
+            const int len = juce::jmin(data.getNumSamples(), (int) (sample->rate * 2));
+            juce::AudioBuffer<float> wet(2, len);
+            for (int c = 0; c < 2; ++c) wet.copyFrom(c, 0, data, juce::jmin(c, data.getNumChannels() - 1), 0, len);
+            Pad probe;
+            probe.v[TransAtk] = v[TransAtk].load();
+            probe.v[TransSus] = v[TransSus].load();
+            PadFx fx;
+            fx.process(probe, wet.getArrayOfWritePointers(), len, sample->rate);
+            const float top = juce::jmax(0.001f, data.getMagnitude(0, 0, len), wet.getMagnitude(0, 0, len));
+            juce::Path dry;
+            for (int i = 0; i <= 200; ++i)
+            {
+                const int a = (int) ((juce::int64) i * (len - 1) / 200), n = juce::jmin(len - a, juce::jmax(1, len / 200));
+                const float x = r.getX() + r.getWidth() * i / 200.0f;
+                const float y = r.getBottom() - data.getMagnitude(0, a, n) / top * r.getHeight() * 0.9f;
+                if (i == 0) dry.startNewSubPath(x, y); else dry.lineTo(x, y);
+                add(x, r.getBottom() - wet.getMagnitude(0, a, n) / top * r.getHeight() * 0.9f);
+            }
+            stroke(g, path, r.getBottom());
+            g.setColour(text.withAlpha(0.6f));
+            g.strokePath(dry, juce::PathStrokeType(1.0f));
+            note(g, "linea blanca: original", r.getRight() - 112, r.getY(), 112);
+        }
+        else   // envolvente de ataque y release
+        {
+            const float attack = 0.02f + v[Attack].load() / 2 * 0.4f, release = 0.02f + v[Release].load() / 4 * 0.4f;
+            add(r.getX(), r.getBottom());
+            add(r.getX() + attack * r.getWidth(), r.getY() + r.getHeight() * 0.1f);
+            add(r.getRight() - release * r.getWidth(), r.getY() + r.getHeight() * 0.1f);
+            add(r.getRight(), r.getBottom());
+            stroke(g, path, r.getBottom());
+        }
     }
 };
 }
@@ -530,7 +636,7 @@ class Editor : public juce::AudioProcessorEditor,
                private juce::Timer
 {
 public:
-    explicit Editor(Processor& p) : AudioProcessorEditor(p), proc(p), wave(p, selected, layer), graph(p, selected)
+    explicit Editor(Processor& p) : AudioProcessorEditor(p), proc(p), wave(p, selected, layer), graph(p, selected, layer)
     {
         setLookAndFeel(&look);
         for (int i = 0; i < 4; ++i)
@@ -541,9 +647,10 @@ public:
         }
         for (int i = 0; i < padsPerBank; ++i)
         {
-            grid[i].onHit = [this, i]
+            grid[i].onHit = [this, i](float hitVelocity)
             {
                 select(bank * padsPerBank + i);
+                proc.uiVelocity = hitVelocity;
                 proc.uiTriggers.fetch_or(juce::uint64(1) << selected);
             };
             grid[i].onMenu = [this, i]
@@ -562,7 +669,7 @@ public:
         for (int id : { (int) Attack, (int) Release }) addKnob(pages[0], id);
         for (int id : { (int) HumVel, (int) HumPitch, (int) HumTime, (int) HumPan, (int) HumStart }) addKnob(pages[1], id);
         for (int id : { (int) DistType, (int) Drive }) addKnob(effects[0], id);
-        for (int id : { (int) FiltType, (int) Cutoff, (int) Reso }) addKnob(effects[1], id);
+        for (int id : { (int) FiltType, (int) Cutoff, (int) Reso, (int) Slope }) addKnob(effects[1], id);
         for (int id : { (int) TransAtk, (int) TransSus }) addKnob(effects[3], id);
         for (int id : { (int) Thresh, (int) Ratio, (int) CompAtk, (int) CompRel, (int) Makeup }) addKnob(effects[4], id);
 
@@ -600,6 +707,17 @@ public:
         invert.onClick = [this] { if (hasLayer()) { auto& l = proc.pads[selected].layers[layer]; l.invert = ! l.invert.load(); refresh(); } };
         flat.onClick = [this] { proc.setEnvelope(selected, Envelope()); refresh(); };
         graph.onEdit = [this] { refresh(); };
+        split.onClick = [this] { proc.splitVelocity(selected); };
+        velocity.setSliderStyle(juce::Slider::TwoValueHorizontal);
+        velocity.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
+        velocity.setRange(1, 127, 1);
+        velocity.onValueChange = [this]
+        {
+            if (! hasLayer()) return;
+            proc.pads[selected].layers[layer].velLo = (int) velocity.getMinValue();
+            proc.pads[selected].layers[layer].velHi = (int) velocity.getMaxValue();
+            repaint();
+        };
         gate.onClick = [this] { toggle(Gate); };
         reverse.onClick = [this] { toggle(Reverse); };
         mode.addItemList({ "All Tight", "Round Robin", "Random" }, 1);
@@ -614,7 +732,7 @@ public:
         remove.onClick = [this] { proc.removeLayer(selected, layer); };
         for (auto* c : std::initializer_list<juce::Component*> { &wave, &graph, &gate, &reverse, &mode, &add, &remove,
                                                                 &layerVol, &layerPitch, &master,
-                                                                &colourButton, &noteBox, &learn, &mono, &invert, &flat })
+                                                                &colourButton, &noteBox, &learn, &mono, &invert, &flat, &velocity, &split })
             addAndMakeVisible(c);
         wave.onEdit = [this] { wave.repaint(); graph.repaint(); };
 
@@ -661,8 +779,17 @@ public:
         ui::panel(g, { 444, 388, 544, 340 });
         g.setFont(ui::font(12.0f));
         g.setColour(ui::dim);
-        g.drawText("Vol", 456, 340, 30, 26, juce::Justification::centredLeft);
-        g.drawText("Tono", 642, 340, 36, 26, juce::Justification::centredLeft);
+        g.drawText("Vol", 456, 308, 30, 26, juce::Justification::centredLeft);
+        g.drawText("Tono", 642, 308, 36, 26, juce::Justification::centredLeft);
+        g.drawText("Velocity", 456, 340, 60, 26, juce::Justification::centredLeft);
+        if (hasLayer())
+        {
+            const auto& l = proc.pads[selected].layers[layer];
+            g.setColour(ui::text);
+            g.drawText(juce::String(l.velLo.load()) + " - " + juce::String(l.velHi.load()), 800, 340, 70, 26,
+                       juce::Justification::centred);
+            g.setColour(ui::dim);
+        }
         if (tab == 1)
             g.drawFittedText("Variacion aleatoria en cada golpe. En 0 suena siempre igual.",
                              { 456, 640, 520, 30 }, juce::Justification::centred, 1);
@@ -683,11 +810,13 @@ public:
         add.setBounds(786, 78, 92, 28);
         remove.setBounds(884, 78, 92, 28);
         for (int i = 0; i < maxLayers; ++i) chips[i].setBounds(456 + i * 32, 114, 30, 24);
-        wave.setBounds(456, 146, 520, 184);
-        layerVol.setBounds(486, 340, 150, 26);
-        layerPitch.setBounds(678, 340, 150, 26);
-        mono.setBounds(836, 340, 62, 26);
-        invert.setBounds(904, 340, 72, 26);
+        wave.setBounds(456, 146, 520, 156);
+        velocity.setBounds(516, 340, 280, 26);
+        split.setBounds(874, 340, 102, 26);
+        layerVol.setBounds(486, 308, 150, 26);
+        layerPitch.setBounds(678, 308, 150, 26);
+        mono.setBounds(836, 308, 62, 26);
+        invert.setBounds(904, 308, 72, 26);
         flat.setBounds(594, 78, 120, 28);
         colourButton.setBounds(24, 684, 90, 32);
         noteBox.setBounds(122, 684, 160, 32);
@@ -723,7 +852,8 @@ private:
                  layerVol { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight },
                  layerPitch { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::TextButton colourButton { "Color" }, learn { "Detectar MIDI" }, mono { "Mono" },
-                     invert { "Inv. fase" }, flat { "Reiniciar curva" };
+                     invert { "Inv. fase" }, flat { "Reiniciar curva" }, split { "Repartir" };
+    juce::Slider velocity;
     juce::ComboBox noteBox;
     int shownNote = -1;
     bool waiting = false;
@@ -793,9 +923,9 @@ private:
         };
         row(pages[0], { 456, 570, 520, 108 });
         row(pages[1], { 456, 480, 520, 130 });
-        for (auto& group : effects) row(group, { 456, 580, 520, 100 });
-        const bool eq = tab == 2 && effect == 2;
-        graph.setBounds(456, tab == 2 ? 470 : 438, 520, eq ? 246 : tab == 2 ? 102 : 124);
+        for (auto& group : effects) row(group, { 456, 622, 520, 100 });
+        const bool eq = tab == 2 && effect == 2;   // el EQ no tiene perillas: usa todo el alto
+        graph.setBounds(456, tab == 2 ? 470 : 438, 520, eq ? 246 : tab == 2 ? 146 : 124);
     }
 
     void refresh()
@@ -837,7 +967,7 @@ private:
 
         static const ui::Graph::Kind kinds[5] = { ui::Graph::Distortion, ui::Graph::Filter, ui::Graph::Eq,
                                                   ui::Graph::Transient, ui::Graph::Comp };
-        graph.kind = tab == 2 ? kinds[effect] : ui::Graph::Envelope;
+        graph.kind = tab == 2 ? kinds[effect] : ui::Graph::Shape;
         graph.setVisible(tab != 1);
         layoutLower();
 
@@ -851,6 +981,11 @@ private:
         learn.setToggleState(waiting, juce::dontSendNotification);
         colourButton.setColour(juce::TextButton::buttonColourId, colour);
         colourButton.setColour(juce::TextButton::textColourOffId, colour.getPerceivedBrightness() > 0.5f ? ui::bg : ui::text);
+        velocity.setEnabled(hasLayer());
+        split.setEnabled(p.numLayers > 1);
+        velocity.setMinAndMaxValues(hasLayer() ? p.layers[layer].velLo.load() : 1, hasLayer() ? p.layers[layer].velHi.load() : 127,
+                                    juce::dontSendNotification);
+        velocity.setColour(juce::Slider::thumbColourId, colour);
         mono.setEnabled(hasLayer());
         invert.setEnabled(hasLayer());
         mono.setToggleState(hasLayer() && p.layers[layer].mono.load(), juce::dontSendNotification);

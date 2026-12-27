@@ -17,7 +17,7 @@ struct Setting { const char* id; const char* label; float min, max, def, step; }
 enum {
     Volume, Pan, Pitch, Attack, Release, Start, End, Choke, Gate, Reverse, Mode,
     HumVel, HumPitch, HumTime, HumPan, HumStart,
-    FiltType, Cutoff, Reso, DistType, Drive,
+    FiltType, Cutoff, Reso, Slope, DistType, Drive,
     EqGain, EqFreq = EqGain + 6, EqQ = EqFreq + 6, EqEnd = EqQ + 5,
     Thresh, Ratio, CompAtk, CompRel, Makeup, TransAtk, TransSus,
     numSettings };
@@ -33,6 +33,7 @@ static const Setting settings[numSettings] = {
     { "hstart", "S Start", 0, 1, 0, 0.01f },
     { "ftype", "Filtro", 0, 3, 0, 1 },             { "cut", "Corte (Hz)", 40, 20000, 20000, 1 },
     { "res", "Resonancia", 0.5f, 8, 0.707f, 0.001f },
+    { "slope", "Curva", 0, 1, 0, 0.01f },
     { "dtype", "Distorsion", 0, 3, 0, 1 },         { "drive", "Drive (dB)", 0, 36, 12, 0.1f },
     { "eq1", "EQ 1", -18, 18, 0, 0.1f },
     { "eq2", "EQ 2", -18, 18, 0, 0.1f },
@@ -63,7 +64,8 @@ struct Layer
     juce::String path;
     std::atomic<float> vol { 0 }, pitch { 0 };
     std::atomic<bool> mono { false }, invert { false };
-    void copyFrom(const Layer& o) { sample = o.sample; path = o.path; vol = o.vol.load(); pitch = o.pitch.load(); mono = o.mono.load(); invert = o.invert.load(); }
+    std::atomic<int> velLo { 1 }, velHi { 127 };
+    void copyFrom(const Layer& o) { sample = o.sample; path = o.path; vol = o.vol.load(); pitch = o.pitch.load(); mono = o.mono.load(); invert = o.invert.load(); velLo = o.velLo.load(); velHi = o.velHi.load(); }
 };
 
 // Curva de volumen entre S y E: puntos libres (x, y en 0..1) y curvatura de cada tramo
@@ -153,7 +155,7 @@ struct PadFx
         }
     };
     Biquad eq[6];
-    float ic1[2] {}, ic2[2] {}, comp = 0, fast = 0, slow = 0, tail = 0;
+    float ic1[4][2] {}, ic2[4][2] {}, comp = 0, fast = 0, slow = 0, tail = 0;
     int remaining = 0;   // muestras de cola que faltan por procesar
 
     void reset() { *this = PadFx(); }
@@ -178,19 +180,27 @@ struct PadFx
         }
         if (type > 0)
         {
-            // filtro de estado variable (TPT)
+            // filtro de estado variable (TPT). "Curva" suma etapas: de 12 a 48 dB por octava
             const float g = std::tan(pi * juce::jmin(p.v[Cutoff].load(), (float) rate * 0.45f) / (float) rate);
-            const float k = 1.0f / p.v[Reso].load();
-            const float a1 = 1.0f / (1.0f + g * (g + k)), a2 = g * a1, a3 = g * a2;
-            for (int c = 0; c < 2; ++c)
-                for (int n = 0; n < count; ++n)
-                {
-                    const float x = ch[c][n], v3 = x - ic2[c];
-                    const float v1 = a1 * ic1[c] + a2 * v3, v2 = ic2[c] + a2 * ic1[c] + a3 * v3;
-                    ic1[c] = 2.0f * v1 - ic1[c];
-                    ic2[c] = 2.0f * v2 - ic2[c];
-                    ch[c][n] = type == 1 ? v2 : type == 2 ? x - k * v1 - v2 : v1;
-                }
+            const float slope = p.v[Slope].load() * 3.0f;
+            for (int stage = 0; stage < 4; ++stage)
+            {
+                const float mix = stage == 0 ? 1.0f : juce::jlimit(0.0f, 1.0f, slope - (float) (stage - 1));
+                if (mix <= 0.0f) break;
+                const float k = stage == 0 ? 1.0f / p.v[Reso].load() : 1.414f;
+                const float a1 = 1.0f / (1.0f + g * (g + k)), a2 = g * a1, a3 = g * a2;
+                for (int c = 0; c < 2; ++c)
+                    for (int n = 0; n < count; ++n)
+                    {
+                        float &s1 = ic1[stage][c], &s2 = ic2[stage][c];
+                        const float x = ch[c][n], v3 = x - s2;
+                        const float v1 = a1 * s1 + a2 * v3, v2 = s2 + a2 * s1 + a3 * v3;
+                        s1 = 2.0f * v1 - s1;
+                        s2 = 2.0f * v2 - s2;
+                        const float y = type == 1 ? v2 : type == 2 ? x - k * v1 - v2 : v1;
+                        ch[c][n] = x + mix * (y - x);
+                    }
+            }
         }
         for (int b = 0; b < 6; ++b)
         {
@@ -247,6 +257,18 @@ public:
     std::atomic<juce::uint64> uiTriggers { 0 }, hits { 0 };   // hits: para iluminar los pads
     std::atomic<float> master { 0.0f };
     std::atomic<int> learnPad { -1 };   // pad que espera una nota MIDI
+    std::atomic<float> uiVelocity { 0.8f };
+
+    void splitVelocity(int pad)   // reparte 1-127 entre las capas, en orden
+    {
+        auto& p = pads[pad];
+        for (int i = 0; i < p.numLayers; ++i)
+        {
+            p.layers[i].velLo = 1 + i * 127 / p.numLayers;
+            p.layers[i].velHi = (i + 1) * 127 / p.numLayers;
+        }
+        changed.sendChangeMessage();
+    }
 
     // asigna la nota; el pad que la tenia recibe la anterior
     void setNote(int pad, int note)
@@ -279,7 +301,7 @@ public:
 
         const auto clicks = uiTriggers.exchange(0);
         for (int i = 0; i < numPads; ++i)
-            if (clicks & (juce::uint64(1) << i)) noteOn(i, 0.8f);
+            if (clicks & (juce::uint64(1) << i)) noteOn(i, uiVelocity.load());
 
         int done = 0;
         for (const auto meta : midi)
@@ -364,6 +386,8 @@ public:
                 l->setAttribute("pitch", (double) pads[i].layers[j].pitch.load());
                 l->setAttribute("mono", (int) pads[i].layers[j].mono.load());
                 l->setAttribute("inv", (int) pads[i].layers[j].invert.load());
+                l->setAttribute("lo", pads[i].layers[j].velLo.load());
+                l->setAttribute("hi", pads[i].layers[j].velHi.load());
             }
         }
         copyXmlToBinary(xml, dest);
@@ -403,6 +427,8 @@ public:
                 auto& layer = pads[i].layers[pads[i].numLayers - 1];
                 layer.mono = l->getIntAttribute("mono") != 0;
                 layer.invert = l->getIntAttribute("inv") != 0;
+                layer.velLo = juce::jlimit(1, 127, l->getIntAttribute("lo", 1));
+                layer.velHi = juce::jlimit(1, 127, l->getIntAttribute("hi", 127));
             }
             if (points >= 2) { env.n = points; setEnvelope(i, env); }
         }
@@ -447,7 +473,7 @@ private:
         {
             const juce::SpinLock::ScopedLockType sl(lock);
             auto& l = pads[pad].layers[pads[pad].numLayers];
-            l.sample = s; l.path = path; l.vol = vol; l.pitch = pitch; l.mono = false; l.invert = false;
+            l.sample = s; l.path = path; l.vol = vol; l.pitch = pitch; l.mono = false; l.invert = false; l.velLo = 1; l.velHi = 127;
             ++pads[pad].numLayers;
         }
         changed.sendChangeMessage();
@@ -465,7 +491,9 @@ private:
     {
         auto& p = pads[pad];
         int usable[maxLayers], n = 0;
-        for (int i = 0; i < p.numLayers; ++i) if (p.layers[i].sample != nullptr) usable[n++] = i;
+        const int midiVel = juce::jlimit(1, 127, juce::roundToInt(velocity * 127.0f));
+        for (int i = 0; i < p.numLayers; ++i)
+            if (p.layers[i].sample != nullptr && midiVel >= p.layers[i].velLo && midiVel <= p.layers[i].velHi) usable[n++] = i;
         if (n == 0) return;
         hits.fetch_or(juce::uint64(1) << pad);
 
