@@ -690,8 +690,10 @@ public:
 
         colourButton.onClick = [this]
         {
-            auto picker = std::make_unique<ui::ColourPicker>(ui::padColour(proc, selected),
-                [safe = juce::Component::SafePointer<Editor>(this), pad = selected](juce::Colour c)
+            const juce::Component::SafePointer<Editor> safe(this);
+            const int pad = selected;
+            auto picker = std::make_unique<ui::ColourPicker>(ui::padColour(proc, pad),
+                [safe, pad](juce::Colour c)
                 {
                     if (safe == nullptr) return;
                     safe->proc.pads[pad].colour = c.getARGB();
