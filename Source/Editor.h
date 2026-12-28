@@ -182,6 +182,7 @@ struct IconButton : public juce::Button
     IconButton(Kind k, const juce::String& tip) : juce::Button(tip), kind(k) { setTooltip(tip); }
     Kind kind;
     juce::Colour tint;
+    juce::String caption;   // nombre visible a la derecha del icono
     void paintButton(juce::Graphics& g, bool over, bool down) override
     {
         const auto r = getLocalBounds().toFloat().reduced(1.0f);
@@ -191,8 +192,16 @@ struct IconButton : public juce::Button
         g.setColour(line);
         g.drawRoundedRectangle(r, 6.0f, 1.0f);
         g.setColour((on ? bg : ui::text).withAlpha(isEnabled() ? 1.0f : 0.3f));
-        const auto c = r.getCentre();
-        const float u = juce::jmin(r.getWidth(), r.getHeight()) * 0.27f;
+        auto area = r;
+        if (caption.isNotEmpty())
+        {
+            const auto iconArea = area.removeFromLeft(area.getHeight());
+            g.setFont(font(13.0f));
+            g.drawText(caption, area.withTrimmedRight(6.0f), juce::Justification::centredLeft);
+            area = iconArea;
+        }
+        const auto c = area.getCentre();
+        const float u = juce::jmin(area.getWidth(), area.getHeight()) * 0.27f;
         const juce::PathStrokeType pen(1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
         juce::Path p;
         const auto dot = [&](float x, float y, float d) { g.fillEllipse(juce::Rectangle<float>(d, d).withCentre({ x, y })); };
@@ -218,9 +227,16 @@ struct IconButton : public juce::Button
                 segment(-0.7f, -0.6f, -0.55f, 1.1f); segment(-0.55f, 1.1f, 0.55f, 1.1f); segment(0.55f, 1.1f, 0.7f, -0.6f);
                 break;
             case Reset:
-                p.addCentredArc(c.x, c.y, u, u, 0, 0.7f, 5.8f, true);
-                segment(-0.45f, -0.9f, -0.1f, -1.25f); segment(-0.45f, -0.9f, 0.05f, -0.6f);
+            {
+                // circulo casi completo con punta triangular arriba, en sentido antihorario
+                const float radius = u * 1.15f;
+                const auto at = [&](float angle, float distance) { return juce::Point<float>(c.x + std::sin(angle) * distance, c.y - std::cos(angle) * distance); };
+                p.addCentredArc(c.x, c.y, radius, radius, 0, 0.45f, 6.08f, true);
+                juce::Path head;
+                head.addTriangle(at(-0.08f, radius), at(0.55f, radius * 1.52f), at(0.55f, radius * 0.48f));
+                g.fillPath(head);
                 break;
+            }
             case Undo:
             case Redo:
             {
@@ -947,6 +963,9 @@ public:
     explicit Editor(Processor& p) : AudioProcessorEditor(p), proc(p), wave(p, selected, layer), graph(p, selected, layer)
     {
         setLookAndFeel(&look);
+        flat.caption = "Restablecer";
+        add.caption = "Agregar";
+        remove.caption = "Quitar";
         for (int i = 0; i < 4; ++i)
         {
             banks[i].setButtonText(juce::String::charToString((juce::juce_wchar) ('A' + i)));
@@ -1293,9 +1312,9 @@ public:
         noteButton.setBounds(248 + x / 2, 680, 36, 34);
 
         place(mode, 456, 78, 130, 28);
-        place(flat, 872, 78, 32, 28);
-        place(add, 908, 78, 32, 28);
-        place(remove, 944, 78, 32, 28);
+        place(flat, 678, 78, 118, 28);
+        place(add, 800, 78, 92, 28);
+        place(remove, 896, 78, 80, 28);
         for (int i = 0; i < maxLayers; ++i) place(chips[i], 456 + i * 32, 114, 30, 24);
         place(wave, 456, 146, 520, 156);
         place(velocity, 486, 340, 351, 26);
@@ -1558,7 +1577,7 @@ private:
     }
     juce::TextButton banks[4], tabs[3], fxTabs[5], chips[maxLayers],
                      gate { "Gate" }, reverse { "Reverse" };
-    ui::IconButton add { ui::IconButton::Add, "Agregar muestra" }, remove { ui::IconButton::Remove, "Quitar capa" };
+    ui::IconButton add { ui::IconButton::Add, "Agregar muestra" }, remove { ui::IconButton::Remove, "Quitar capa" };   // con nombre visible
     juce::ComboBox mode;
     juce::TooltipWindow tooltips { this, 600 };
     juce::Label padName;
@@ -1567,7 +1586,7 @@ private:
                  layerVol { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight },
                  layerPitch { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     ui::IconButton colourButton { ui::IconButton::ColourDot, "Color del pad" }, learn { ui::IconButton::Midi, "Detectar MIDI" },
-                   noteButton { ui::IconButton::Note, "Nota MIDI" }, flat { ui::IconButton::Reset, "Reiniciar curva" },
+                   noteButton { ui::IconButton::Note, "Nota MIDI" }, flat { ui::IconButton::Reset, "Restablecer curva" },
                    undoButton { ui::IconButton::Undo, "Deshacer (Ctrl+Z)" }, redoButton { ui::IconButton::Redo, "Rehacer (Ctrl+Y)" };
     juce::TextButton mono { "Mono" }, invert { "Inv. fase" }, split { "Repartir" };
     juce::Slider velocity;
