@@ -130,6 +130,7 @@ struct Knob : public juce::Component
         juce::StringArray names;
         if (id == FiltType) names = { "Off", "Paso bajo", "Paso alto", "Banda" };
         if (id == DistType) names = { "Off", "Suave", "Dura", "Fold" };
+        if (id == Choke) names = { "Off", "Grupo 1", "Grupo 2", "Grupo 3", "Grupo 4", "Grupo 5", "Grupo 6", "Grupo 7", "Grupo 8", "Self" };
         slider.textFromValueFunction = [names, id, step = s.step](double v)
         {
             if (id == Decay && v > 7.999) return juce::String("Max");
@@ -219,12 +220,15 @@ struct IconButton : public juce::Button
                 break;
             case Reset:
             {
-                // circulo casi completo con punta triangular arriba, en sentido antihorario
-                const float radius = u * 1.15f;
+                // circulo de una linea con punta triangular arriba y hueco entre punta y cola
+                const float radius = u * 1.05f;
                 const auto at = [&](float angle, float distance) { return juce::Point<float>(c.x + std::sin(angle) * distance, c.y - std::cos(angle) * distance); };
-                p.addCentredArc(c.x, c.y, radius, radius, 0, 0.45f, 6.08f, true);
+                p.addCentredArc(c.x, c.y, radius, radius, 0, 0.75f, 5.4f, true);
                 juce::Path head;
-                head.addTriangle(at(-0.08f, radius), at(0.55f, radius * 1.52f), at(0.55f, radius * 0.48f));
+                // la punta sale de la linea siguiendo su direccion
+                const float start = 0.75f;
+                const juce::Point<float> base = at(start, radius), ahead(-std::cos(start), -std::sin(start)), side(std::sin(start), -std::cos(start));
+                head.addTriangle(base + ahead * (radius * 0.85f), base + side * (radius * 0.6f), base - side * (radius * 0.6f));
                 g.fillPath(head);
                 break;
             }
@@ -890,13 +894,11 @@ struct Graph : public juce::Component
             float top = 0.05f;
             const int count = (int) before.size();
             for (int i = 0; i < count; ++i) top = juce::jmax(top, before[(size_t) i], after[(size_t) i]);
-            // media onda desde la base, con el golpe empezando al 20 % del ancho
-            const float onset = r.getX() + r.getWidth() * 0.2f, step = (r.getRight() - onset) / (float) juce::jmax(1, count - 1);
+            // media onda desde la base, a todo el ancho
+            const float onset = r.getX(), step = (r.getRight() - onset) / (float) juce::jmax(1, count - 1);
             const auto heightOf = [&](float level) { return r.getBottom() - level / top * r.getHeight() * 0.9f; };
             juce::Path dry;
-            dry.startNewSubPath(r.getX(), r.getBottom());
-            dry.lineTo(onset, r.getBottom());
-            add(r.getX(), r.getBottom());
+            dry.startNewSubPath(onset, r.getBottom());
             add(onset, r.getBottom());
             for (int i = 0; i < count; ++i)
             {
@@ -1132,8 +1134,8 @@ public:
             chips[i].onClick = [this, i]
             {
                 if (rightPress || modPress) return;                 // clic derecho o Ctrl/Shift: ya atendido
-                if (crossed == i) { crossed = -1; removeLayers((layerMulti & (1u << i)) != 0 ? layerMulti : 1u << i); }
-                else { layer = i; layerMulti = 0; }
+                if ((crossed & (1u << i)) != 0) { const auto doomed = crossed; crossed = 0; removeLayers(doomed); }
+                else { layer = i; layerMulti = 0; proc.preview(selected, 1u << i, true); }
                 refresh();
             };
             chips[i].setTriggeredOnMouseDown(false);
@@ -1195,8 +1197,14 @@ public:
 
     bool keyPressed(const juce::KeyPress& key) override
     {
-        if (! key.getModifiers().isCommandDown()) return false;   // Ctrl en Windows, Cmd en Mac
         const int code = key.getKeyCode();
+        if (! key.getModifiers().isCommandDown())
+        {
+            if (code >= '1' && code <= '9') return playDigit(code - '1');
+            for (int i = 0; i < 9; ++i) if (code == juce::KeyPress::numberPad1 + i) return playDigit(i);
+            return false;
+        }
+        // Ctrl en Windows, Cmd en Mac
         if (code == 'Z' || code == 'z') undo(key.getModifiers().isShiftDown());
         else if (code == 'Y' || code == 'y') undo(true);
         else return false;
@@ -1216,8 +1224,13 @@ public:
             if (e.eventComponent == &fxTabs[i]) settingsMenu(&fxTabs[i], fxTabs[i].getButtonText(), effectIds(i));
         int onChip = -1;
         for (int i = 0; i < maxLayers; ++i) if (e.eventComponent == &chips[i]) onChip = i;
-        if (e.mods.isPopupMenu() && onChip >= 0) { layer = onChip; crossed = onChip; refresh(); }
-        else if (crossed >= 0 && onChip != crossed) { crossed = -1; refresh(); }
+        if (e.mods.isPopupMenu() && onChip >= 0)   // (x) en las que se van a eliminar
+        {
+            if ((layerMask() & (1u << onChip)) == 0) { layer = onChip; layerMulti = 0; }
+            crossed = layerMask();
+            refresh();
+        }
+        else if (crossed != 0 && (onChip < 0 || (crossed & (1u << onChip)) == 0)) { crossed = 0; refresh(); }
         // toma el teclado para que funcione Ctrl+Z, salvo al escribir
         if (! padName.isBeingEdited() && dynamic_cast<juce::TextEditor*>(e.eventComponent) == nullptr) grabKeyboardFocus();
     }
@@ -1232,6 +1245,8 @@ public:
    #ifdef SD_TEST
     void testToggle(int pad) { toggleSelection(pad); }
     void testRange(int pad) { selectRange(pad, false); }
+    void testDigit(int i) { heldDigits = 0; playDigit(i); }
+    void testPick(int i) { pickLayer(i, false); }
     void testKnob(int i, double v) { quick[i]->slider.setValue(v, juce::sendNotificationSync); }
     void testSelect(int pad) { select(pad); }
     void testEffects(int a, int b) { showTab(1); effect = a; fxMulti = 0; pickEffect(b, false); toggleEffects(); }
@@ -1399,7 +1414,7 @@ private:
         {
             multi &= ~bit(pad);
             for (int i = 0; i < numPads; ++i) if ((multi & bit(i)) != 0) { selected = i; break; }
-            layer = 0; crossed = -1;
+            layer = 0; crossed = 0;
         }
         if (multi == bit(selected)) multi = 0;
         sync();
@@ -1491,7 +1506,25 @@ private:
         if ((mask & (1u << layer)) == 0)
             for (int k = 0; k < maxLayers; ++k) if ((mask & (1u << k)) != 0) { layer = k; break; }
         layerMulti = mask;
+        proc.preview(selected, mask, true);   // suenan juntas las elegidas
         refresh();
+    }
+    bool playDigit(int i)   // teclas 1-9: la capa i, o todas las elegidas si es una de ellas
+    {
+        if (i >= proc.pads[selected].numLayers) return false;
+        if ((heldDigits & (1u << i)) != 0) return true;   // repeticion del teclado
+        heldDigits |= 1u << i;
+        const bool group = (layerMulti & (1u << i)) != 0;
+        if (! group) { layer = i; layerMulti = 0; refresh(); }
+        proc.preview(selected, group ? layerMulti : 1u << i, false);
+        return true;
+    }
+    bool keyStateChanged(bool) override
+    {
+        for (int i = 0; i < 9; ++i)
+            if (! juce::KeyPress::isKeyCurrentlyDown('1' + i) && ! juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::numberPad1 + i))
+                heldDigits &= ~(1u << i);
+        return false;
     }
     void pickEffect(int i, bool range)
     {
@@ -1593,7 +1626,9 @@ private:
         }
     } nameTab, pickerTab;
     juce::Component::SafePointer<juce::CallOutBox> pickerBox;
-    int shownSkin = 0, shownNote = -1, dragSource = -1, crossed = -1;   // crossed: muestra que muestra la (x)
+    int shownSkin = 0, shownNote = -1, dragSource = -1;
+    juce::uint32 crossed = 0;      // capas que muestran la (x)
+    juce::uint32 heldDigits = 0;   // teclas 1-9 pulsadas, para no repetir
     bool waiting = false, rightPress = false, exporting = false;
     juce::OwnedArray<ui::Knob> quick, pages[2], effects[5];
     std::unique_ptr<juce::FileChooser> chooser;
@@ -1680,7 +1715,7 @@ private:
     {
         mirror();
         multi = 0;
-        if (pad != selected) { layer = 0; crossed = -1; }
+        if (pad != selected) { layer = 0; crossed = 0; }
         selected = pad;
         sync();
         refresh();
@@ -1855,7 +1890,7 @@ private:
         for (int i = 0; i < maxLayers; ++i)
         {
             chips[i].setVisible(i < p.numLayers);
-            chips[i].setButtonText(i == crossed ? juce::String::fromUTF8("\xc3\x97") : juce::String(i + 1));
+            chips[i].setButtonText((crossed & (1u << i)) != 0 ? juce::String::fromUTF8("\xc3\x97") : juce::String(i + 1));
             chips[i].setToggleState((layerMask() & (1u << i)) != 0, juce::dontSendNotification);
             chips[i].setColour(juce::TextButton::buttonOnColourId, colour);
         }

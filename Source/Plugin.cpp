@@ -28,7 +28,7 @@ static const Setting settings[numSettings] = {
     { "vol", "Volumen", -48, 12, 0, 0.1f },   { "pan", "Paneo", -1, 1, 0, 0.01f },
     { "pitch", "Tono", -24, 24, 0, 0.01f },   { "atk", "Attack", 0, 2, 0, 0.001f },
     { "decay", "Decay", 0.005f, 8, 8, 0.001f }, { "start", "Inicio", 0, 1, 0, 0.001f },
-    { "end", "Final", 0, 1, 1, 0.001f },           { "choke", "Choke", 0, 8, 0, 1 },
+    { "end", "Final", 0, 1, 1, 0.001f },           { "choke", "Choke", 0, 9, 0, 1 },
     { "gate", "Modo gate", 0, 1, 0, 1 },           { "rev", "Reverse", 0, 1, 0, 1 },
     { "mode", "Modo capas", 0, 2, 0, 1 },
     { "hvel", "Velocity", 0, 1, 0, 0.01f },        { "hpitch", "Pitch", 0, 1, 0, 0.01f },
@@ -281,6 +281,17 @@ public:
 
     Pad pads[numPads];
     std::atomic<juce::uint64> uiTriggers { 0 }, hits { 0 };   // hits: para iluminar los pads
+    static constexpr int chokeSelf = 9;                        // Choke: 0 Off, 1-8 grupos, 9 Self
+    // escucha de capas sueltas desde la interfaz
+    std::atomic<juce::uint32> previewLayers { 0 };
+    std::atomic<int> previewPad { 0 };
+    std::atomic<bool> previewCut { false };
+    void preview(int pad, juce::uint32 layers, bool cut)
+    {
+        previewPad = pad;
+        if (cut) previewCut = true;
+        previewLayers.fetch_or(layers);
+    }
     std::atomic<float> master { 0.0f };
     std::atomic<int> learnPad { -1 };   // pad que espera una nota MIDI
     std::atomic<juce::uint64> learnMask { 0 };   // otros pads seleccionados que la reciben
@@ -356,6 +367,14 @@ public:
         out.clear();
         const juce::SpinLock::ScopedLockType sl(lock);   // la interfaz solo lo retiene un instante
 
+        if (const auto wanted = previewLayers.exchange(0))
+        {
+            const int pad = previewPad.load();
+            if (previewCut.exchange(false))
+                for (auto& v : voices) if (v.pad == pad) v.killStep = (float) (1.0 / (0.003 * rate));
+            ++event;
+            noteOn(pad, uiVelocity.load(), wanted);
+        }
         const auto clicks = uiTriggers.exchange(0);
         for (int i = 0; i < numPads; ++i)
             if (clicks & (juce::uint64(1) << i)) { ++event; noteOn(i, uiVelocity.load()); }
@@ -618,19 +637,22 @@ private:
 
     float bipolar() { return random.nextFloat() * 2.0f - 1.0f; }
 
-    void noteOn(int pad, float velocity)
+    // only: capas concretas (escucha), sin mirar velocidad ni modo
+    void noteOn(int pad, float velocity, juce::uint32 only = 0)
     {
         auto& p = pads[pad];
         int usable[maxLayers], n = 0;
         const int midiVel = juce::jlimit(1, 127, juce::roundToInt(velocity * 127.0f));
         for (int i = 0; i < p.numLayers; ++i)
-            if (p.layers[i].sample != nullptr && midiVel >= p.layers[i].velLo && midiVel <= p.layers[i].velHi) usable[n++] = i;
+            if (p.layers[i].sample != nullptr && (only != 0 ? (only & (1u << i)) != 0
+                                                   : midiVel >= p.layers[i].velLo && midiVel <= p.layers[i].velHi)) usable[n++] = i;
         if (n == 0) return;
         hits.fetch_or(juce::uint64(1) << pad);
 
         const int group = juce::roundToInt(p.v[Choke].load());
         for (auto& v : voices)
-            if (v.active() && v.event != event && group > 0 && juce::roundToInt(pads[v.pad].v[Choke].load()) == group)
+            if (v.active() && v.event != event && group > 0 && ! (only != 0 && v.pad == pad)
+                && (group == chokeSelf ? v.pad == pad : juce::roundToInt(pads[v.pad].v[Choke].load()) == group))
                 v.killStep = (float) (1.0 / (0.003 * rate));
 
         // la humanizacion se sortea una vez por golpe, igual para todas las capas
@@ -657,7 +679,7 @@ private:
         };
 
         const int mode = juce::roundToInt(p.v[Mode].load());
-        if (mode == 0)                       // All Tight: todas las capas a la vez
+        if (mode == 0 || only != 0)          // All Tight: todas las capas a la vez
             for (int i = 0; i < n; ++i) play(usable[i]);
         else
         {

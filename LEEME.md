@@ -94,6 +94,13 @@ Después reescanea los plugins en tu DAW.
 - Varios pads pueden tener la **misma nota MIDI**: suenan juntos.
 - **Clic derecho en "Sample Drum"**: ver dos bancos, color del programa y número de compilación.
 
+## Choke y escucha de capas
+
+- **Choke**: Off, Grupo 1-8 (los pads del mismo grupo se cortan entre sí y a sí mismos) o **Self** (el pad
+  solo corta su propio golpe anterior).
+- Clic en un número de capa: suena solo esa muestra. Con varias elegidas suenan juntas.
+- Teclas **1-9**: suena la capa correspondiente del pad seleccionado (si es parte de una selección, suenan todas).
+
 ## Limitaciones de esta versión
 
 - El proyecto guarda las **rutas** de las muestras, no el audio: no muevas los archivos.
