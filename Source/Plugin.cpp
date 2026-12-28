@@ -24,6 +24,7 @@ enum {
     Thresh, Ratio, CompAtk, CompRel, Makeup, TransAtk, TransSus,
     FxOn, FxGain = FxOn + 5,   // en el orden EQ, Transient, Filter, Distortion, Compressor
     Out = FxGain + 5,          // salida: 0 = Output 1 (principal)
+    FormaOn, FxAllOn, HumOn,   // bypass de cada pestaña
     numSettings };
 static const Setting settings[numSettings] = {
     { "vol", "Volumen", -48, 12, 0, 0.1f },   { "pan", "Paneo", -1, 1, 0, 0.01f },
@@ -67,7 +68,9 @@ static const Setting settings[numSettings] = {
     { "gain1", "Gain", -12, 12, 0, 0.1f },         { "gain2", "Gain", -12, 12, 0, 0.1f },
     { "gain3", "Gain", -12, 12, 0, 0.1f },         { "gain4", "Gain", -12, 12, 0, 0.1f },
     { "gain5", "Gain", -12, 12, 0, 0.1f },
-    { "out", "Salida", 0, 15, 0, 1 }
+    { "out", "Salida", 0, 15, 0, 1 },
+    { "forma", "Forma activa", 0, 1, 1, 1 },     { "fxall", "Efectos activos", 0, 1, 1, 1 },
+    { "human", "Humanizar activo", 0, 1, 1, 1 }
 };
 
 struct Layer
@@ -179,7 +182,7 @@ struct PadFx
 
     void process(const Pad& p, float* const* ch, int count, double rate)
     {
-        const auto on = [&p](int i) { return p.v[FxOn + i].load() > 0.5f; };
+        const auto on = [&p](int i) { return p.v[FxAllOn].load() > 0.5f && p.v[FxOn + i].load() > 0.5f; };
         const auto gainStage = [&](int i)
         {
             const float db = p.v[FxGain + i].load();
@@ -413,7 +416,7 @@ public:
                 {
                     if (pads[pad].note.load() != m.getNoteNumber()) continue;
                     if (m.isNoteOn()) noteOn(pad, m.getFloatVelocity());
-                    else if (pads[pad].v[Gate] > 0.5f)
+                    else if (pads[pad].v[Gate] > 0.5f && pads[pad].v[FormaOn] > 0.5f)
                         for (auto& v : voices) if (v.pad == pad) v.releasing = true;
                 }
             }
@@ -670,11 +673,12 @@ private:
                 v.killStep = (float) (1.0 / (0.003 * rate));
 
         // la humanizacion se sortea una vez por golpe, igual para todas las capas
-        const float vel = velocity * (1.0f - p.v[HumVel] * random.nextFloat() * 0.7f);
-        const float pitch = p.v[HumPitch] * bipolar() * 2.0f;                 // +-2 semitonos
-        const float pan = p.v[HumPan] * bipolar();
-        const float start = p.v[HumStart] * random.nextFloat() * 0.1f;        // hasta 10 %
-        const int delay = (int) (p.v[HumTime] * random.nextFloat() * 0.03 * rate);  // hasta 30 ms
+        const float human = p.v[HumOn] > 0.5f ? 1.0f : 0.0f;
+        const float vel = velocity * (1.0f - human * p.v[HumVel] * random.nextFloat() * 0.7f);
+        const float pitch = human * p.v[HumPitch] * bipolar() * 2.0f;                 // +-2 semitonos
+        const float pan = human * p.v[HumPan] * bipolar();
+        const float start = human * p.v[HumStart] * random.nextFloat() * 0.1f;        // hasta 10 %
+        const int delay = (int) (human * p.v[HumTime] * random.nextFloat() * 0.03 * rate);  // hasta 30 ms
 
         const auto play = [&](int layer)
         {
@@ -759,7 +763,8 @@ private:
         const double regionStart = p.v[Start].load() * (len - 1);
         const double region = juce::jmax(0.0, (double) p.v[End].load() * (len - 1) - regionStart);
         const double skip = v.startOffset * region, span = region - skip;
-        const bool reverse = p.v[Reverse] > 0.5f;
+        const bool forma = p.v[FormaOn] > 0.5f;   // en bypass: sin attack, decay, reverse ni gate
+        const bool reverse = forma && p.v[Reverse] > 0.5f;
         const double first = reverse ? regionStart : regionStart + skip;
         const double step = std::pow(2.0, (p.v[Pitch].load() + p.layers[v.layer].pitch.load() + v.pitchOffset) / 12.0)
                             * v.sample->rate / rate;
@@ -768,7 +773,7 @@ private:
         const float gain = juce::Decibels::decibelsToGain(layer.vol.load()) * v.velocity * (layer.invert.load() ? -1.0f : 1.0f);
         const float angle = (juce::jlimit(-1.0f, 1.0f, p.v[Pan].load() + p.layers[v.layer].pan.load() + v.panOffset) + 1.0f) * pi * 0.25f;
         const float panGain[2] = { std::cos(angle) * 1.41421356f, std::sin(angle) * 1.41421356f };
-        const float attack = p.v[Attack].load(), decay = p.v[Decay].load();
+        const float attack = forma ? p.v[Attack].load() : 0.0f, decay = forma ? p.v[Decay].load() : 8.0f;
         const float fall = decay < 7.999f ? (float) std::exp(std::log(0.001) / (decay * rate)) : 1.0f;
         const float up = attack > 0 ? (float) (1.0 / (attack * rate)) : 1.0f;
         const float down = (float) (1.0 / (0.05 * rate));   // soltar en modo gate

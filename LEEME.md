@@ -109,6 +109,14 @@ Después reescanea los plugins en tu DAW.
 - **Doble clic** sobre un punto de la curva lo quita.
 - Cada capa tiene **Vol, Pan y Tono** propios.
 
+## Bypass y ajuste fino
+
+- Un segundo clic en **Forma**, **Efectos** o **Humanizar** pone en bypass todo su contenido sin perder
+  los valores; otro clic lo activa.
+- Volumen, Paneo y Tono del pad, y Vol, Pan y Ton de cada muestra, avanzan de 1 en 1. Con **Shift**
+  se ajustan los decimales. El paneo va de L10 a R10, con C en el centro.
+- En las muestras, **Ctrl + clic** restablece el valor.
+
 ## Limitaciones de esta versión
 
 - El proyecto guarda las **rutas** de las muestras, no el audio: no muevas los archivos.

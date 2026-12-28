@@ -115,10 +115,43 @@ struct Look : public juce::LookAndFeel_V4
 struct MenuSlider : public juce::Slider
 {
     std::function<void()> onMenu;
-    void mouseDown(const juce::MouseEvent& e) override { if (e.mods.isPopupMenu()) { if (onMenu) onMenu(); } else juce::Slider::mouseDown(e); }
+    double coarse = 0;   // salto al arrastrar; con Shift se ajustan los decimales. 0: sin saltos
+    double snapValue(double value, DragMode mode) override
+    {
+        if (coarse <= 0 || mode == notDragging || juce::ModifierKeys::currentModifiers.isShiftDown()) return value;
+        return std::round(value / coarse) * coarse;
+    }
+    void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
+    {
+        if (coarse <= 0 || ! isEnabled()) { juce::Slider::mouseWheelMove(e, wheel); return; }
+        const float move = std::abs(wheel.deltaY) > 0 ? wheel.deltaY : wheel.deltaX;   // Shift+rueda llega en X
+        if (move != 0) setValue(getValue() + (move > 0 ? 1 : -1) * (e.mods.isShiftDown() ? coarse * 0.1 : coarse), juce::sendNotificationSync);
+    }
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu()) { if (onMenu) onMenu(); return; }
+        if (coarse > 0) setMouseDragSensitivity(e.mods.isShiftDown() ? 2000 : 250);
+        juce::Slider::mouseDown(e);
+    }
     void mouseDrag(const juce::MouseEvent& e) override { if (! e.mods.isPopupMenu()) juce::Slider::mouseDrag(e); }
     void mouseUp(const juce::MouseEvent& e) override { if (! e.mods.isPopupMenu()) juce::Slider::mouseUp(e); }
 };
+
+// -1..1 como L10 ... C ... R10
+inline juce::String panText(double v)
+{
+    const double amount = std::round(std::abs(v) * 100.0) / 10.0;
+    if (amount < 0.05) return "C";
+    const bool whole = std::abs(amount - std::round(amount)) < 0.05;
+    return (v < 0 ? "L" : "R") + (whole ? juce::String(juce::roundToInt(amount)) : juce::String(amount, 1));
+}
+inline double panValue(const juce::String& t)
+{
+    const auto s = t.trim().toUpperCase();
+    if (s.startsWithChar('C')) return 0.0;
+    const double amount = s.retainCharacters("0123456789.-").getDoubleValue() / 10.0;
+    return s.startsWithChar('L') ? -amount : amount;
+}
 
 struct Knob : public juce::Component
 {
@@ -131,8 +164,12 @@ struct Knob : public juce::Component
         if (id == FiltType) names = { "Off", "Paso bajo", "Paso alto", "Banda" };
         if (id == DistType) names = { "Off", "Suave", "Dura", "Fold" };
         if (id == Choke) names = { "Off", "Grupo 1", "Grupo 2", "Grupo 3", "Grupo 4", "Grupo 5", "Grupo 6", "Grupo 7", "Grupo 8", "Self" };
+        if (id == Volume || id == Pitch) slider.coarse = 1.0;
+        if (id == Pan) slider.coarse = 0.1;   // L10 ... C ... R10
         slider.textFromValueFunction = [names, id, step = s.step](double v)
         {
+            if (id == Pan) return panText(v);
+            if (id == Pitch) return juce::String(std::abs(v) < 0.05 ? 0.0 : v, 1);
             if (id == Decay && v > 7.999) return juce::String("Max");
             if (! names.isEmpty()) return names[juce::roundToInt(v)];
             return juce::String(std::abs(v) < 0.0005 ? 0.0 : v, step >= 1.0f ? 0 : step >= 0.1f ? 1 : 2);
@@ -141,6 +178,7 @@ struct Knob : public juce::Component
         if (id == Decay) slider.setSkewFactorFromMidPoint(0.6);
         if (id == Cutoff || id == CompAtk || id == CompRel) slider.setSkewFactorFromMidPoint(std::sqrt(s.min * s.max));
         slider.setDoubleClickReturnValue(true, s.def);
+        if (id == Pan) slider.valueFromTextFunction = [](const juce::String& t) { return panValue(t); };
         slider.onValueChange = [this, edited]
         {
             auto& v = proc.pads[selected].v;
@@ -723,12 +761,15 @@ struct Graph : public juce::Component
     void paintOverChildren(juce::Graphics& g) override
     {
         const int effectIndex = kind == Eq ? 0 : kind == Transient ? 1 : kind == Filter ? 2 : kind == Distortion ? 3 : kind == Comp ? 4 : -1;
-        if (effectIndex < 0 || proc.pads[selected].v[FxOn + effectIndex].load() > 0.5f) return;
+        const auto& v = proc.pads[selected].v;
+        const bool tabOff = effectIndex >= 0 ? v[FxAllOn] <= 0.5f : v[FormaOn] <= 0.5f;
+        if (! tabOff && (effectIndex < 0 || v[FxOn + effectIndex].load() > 0.5f)) return;
         g.setColour(well.withAlpha(0.7f));
         g.fillRoundedRectangle(getLocalBounds().toFloat(), 8.0f);
         g.setColour(text);
         g.setFont(font(13.0f, true));
-        g.drawText("Desactivado (clic en el nombre para activar)", getLocalBounds(), juce::Justification::centred);
+        g.drawText(juce::String::fromUTF8(tabOff ? "Bypass (clic en la pesta\xc3\xb1" "a para activar)" : "Desactivado (clic en el nombre para activar)"),
+                   getLocalBounds(), juce::Justification::centred);
     }
     void paint(juce::Graphics& g) override
     {
@@ -1042,7 +1083,11 @@ public:
         for (int i = 0; i < 3; ++i)
         {
             tabs[i].setButtonText(tabNames[i]);
-            tabs[i].onClick = [this, i] { showTab(i); };
+            tabs[i].onClick = [this, i]
+            {
+                if (tab == i && ! rightPress && ! modPress) toggle(tabSwitch(i));   // segundo clic: bypass
+                else showTab(i);
+            };
             addAndMakeVisible(tabs[i]);
         }
         const char* fxNames[5] = { "EQ", "Transient", "Filter", "Distortion", "Compressor" };
@@ -1166,9 +1211,12 @@ public:
             addChildComponent(chips[i]);
         }
         add.onClick = [this] { browse(); };
-        layerVol.setDoubleClickReturnValue(true, 0.0);
-        layerPan.setDoubleClickReturnValue(true, 0.0);
-        layerPitch.setDoubleClickReturnValue(true, 0.0);
+        layerVol.setDoubleClickReturnValue(true, 0.0, juce::ModifierKeys::commandModifier);   // doble clic o Ctrl+clic
+        layerPan.setDoubleClickReturnValue(true, 0.0, juce::ModifierKeys::commandModifier);
+        layerPitch.setDoubleClickReturnValue(true, 0.0, juce::ModifierKeys::commandModifier);
+        layerVol.coarse = 1.0;
+        layerPitch.coarse = 1.0;
+        layerPan.coarse = 0.1;
         master.setDoubleClickReturnValue(true, 0.0);
         velocity.addMouseListener(this, false);
         remove.onClick = [this] { removeLayers(layerMask()); };
@@ -1180,11 +1228,14 @@ public:
 
         for (auto* s : { &layerVol, &layerPan, &layerPitch })
         {
-            s->setTextBoxStyle(juce::Slider::TextBoxRight, false, 42, 22);
+            s->setSliderStyle(juce::Slider::LinearHorizontal);
+            s->setTextBoxStyle(juce::Slider::TextBoxRight, false, 36, 22);
             s->setSliderSnapsToMousePosition(false);   // arrastre relativo: preciso aunque la linea sea corta
-            s->setMouseDragSensitivity(220);
+            s->setVelocityModeParameters(1.0, 1, 0.0, false);   // Ctrl queda para restablecer
         }
         layerPan.setRange(-1, 1, 0.01);
+        layerPan.textFromValueFunction = [](double v) { return ui::panText(v); };
+        layerPan.valueFromTextFunction = [](const juce::String& t) { return ui::panValue(t); };
         layerPan.onValueChange = [this]
         {
             if (! hasLayer()) return;
@@ -1192,13 +1243,15 @@ public:
             forLayers([delta](Layer& l) { l.pan = juce::jlimit(-1.0f, 1.0f, l.pan.load() + delta); });
         };
         layerVol.setRange(-48, 12, 0.1);
+        layerVol.setNumDecimalPlacesToDisplay(1);
         layerVol.onValueChange = [this]
         {
             if (! hasLayer()) return;
             const float delta = (float) layerVol.getValue() - proc.pads[selected].layers[layer].vol.load();
             forLayers([delta](Layer& l) { l.vol = juce::jlimit(-48.0f, 12.0f, l.vol.load() + delta); });
         };
-        layerPitch.setRange(-24, 24, 0.01);
+        layerPitch.setRange(-24, 24, 0.1);
+        layerPitch.setNumDecimalPlacesToDisplay(1);
         layerPitch.onValueChange = [this]
         {
             if (! hasLayer()) return;
@@ -1319,8 +1372,8 @@ public:
         g.setFont(ui::font(12.0f));
         g.setColour(ui::dim);
         g.drawText("Vol", 456, 308, 30, 26, juce::Justification::centredLeft);
-        g.drawText("Pan", 580, 308, 30, 26, juce::Justification::centredLeft);
-        g.drawText("Tono", 704, 308, 32, 26, juce::Justification::centredLeft);
+        g.drawText("Pan", 590, 308, 28, 26, juce::Justification::centredLeft);
+        g.drawText("Ton", 710, 308, 28, 26, juce::Justification::centredLeft);
         g.drawText("Vel", 456, 340, 30, 26, juce::Justification::centredLeft);
         if (hasLayer())
         {
@@ -1363,10 +1416,10 @@ public:
         place(wave, 456, 146, 520, 156);
         place(velocity, 486, 340, 351, 26);
         place(split, 904, 340, 72, 26);
-        // Vol, Pan y Tono en tres columnas iguales
-        place(layerVol, 480, 308, 96, 26);
-        place(layerPan, 606, 308, 96, 26);
-        place(layerPitch, 734, 308, 96, 26);
+        // Vol, Pan y Ton: columnas iguales, entre los extremos de la linea de Vel
+        place(layerVol, 486, 308, 102, 26);
+        place(layerPan, 606, 308, 102, 26);
+        place(layerPitch, 726, 308, 102, 26);
         place(mono, 836, 308, 62, 26);
         place(invert, 904, 308, 72, 26);
         place(reverse, 808, 602, 160, 32);
@@ -1435,7 +1488,7 @@ private:
             {
                 const float now = p.v[k].load();
                 if (now == base[k]) continue;
-                const bool choice = k == Out || k == Choke || k == Gate || k == Reverse || k == Mode || k == FiltType || k == DistType
+                const bool choice = k == FormaOn || k == FxAllOn || k == HumOn || k == Out || k == Choke || k == Gate || k == Reverse || k == Mode || k == FiltType || k == DistType
                                     || (k >= FxOn && k < FxGain);
                 // frecuencias y tiempos se mueven en proporcion, el resto sumando la misma cantidad
                 const bool ratio = k == Decay || k == Cutoff || k == CompAtk || k == CompRel || (k >= EqFreq && k < EqEnd);
@@ -1655,10 +1708,8 @@ private:
     juce::TooltipWindow tooltips { this, 600 };
     juce::Label padName;
     int ticks = 0;
-    juce::Slider master { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight },
-                 layerVol { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight },
-                 layerPan { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight },
-                 layerPitch { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
+    juce::Slider master { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
+    ui::MenuSlider layerVol, layerPan, layerPitch;
     ui::IconButton colourButton { ui::IconButton::ColourDot, "Color del pad" }, learn { ui::IconButton::Midi, "Detectar MIDI" },
                    noteButton { ui::IconButton::Note, "Nota MIDI" }, flat { ui::IconButton::Reset, "Restablecer curva" },
                    output { ui::IconButton::Output, "Salida" },
@@ -1774,6 +1825,7 @@ private:
         sync();
         refresh();
     }
+    static int tabSwitch(int i) { return i == 0 ? FormaOn : i == 1 ? FxAllOn : HumOn; }
     void toggle(int id) { auto& v = proc.pads[selected].v[id]; v = v > 0.5f ? 0.0f : 1.0f; refresh(); }
     void changeListenerCallback(juce::ChangeBroadcaster*) override { sync(); refresh(); }
     int padAt(int x, int y) const
@@ -1836,6 +1888,7 @@ private:
         const auto pos = e.getEventRelativeTo(this).getPosition();
         if (modPress)   // barrido sobre numeros de capa o efectos
         {
+            if (dynamic_cast<juce::TextButton*>(e.eventComponent) == nullptr) return;
             for (int i = 0; i < proc.pads[selected].numLayers; ++i)
                 if (chips[i].getBounds().contains(pos) && (layerMask() & (1u << i)) == 0) { layerMulti = layerMask() | (1u << i); refresh(); }
             for (int i = 0; i < 5; ++i)
@@ -1948,18 +2001,26 @@ private:
             chips[i].setToggleState((layerMask() & (1u << i)) != 0, juce::dontSendNotification);
             chips[i].setColour(juce::TextButton::buttonOnColourId, colour);
         }
-        for (int i = 0; i < 3; ++i) tabs[i].setToggleState(i == tab, juce::dontSendNotification);
+        for (int i = 0; i < 3; ++i)
+        {
+            tabs[i].setToggleState(i == tab, juce::dontSendNotification);
+            tabs[i].setAlpha(p.v[tabSwitch(i)] > 0.5f ? 1.0f : 0.4f);
+        }
         for (int i = 0; i < 5; ++i)
         {
             fxTabs[i].setVisible(tab == 1);
             fxTabs[i].setToggleState((effectMask() & (1u << i)) != 0, juce::dontSendNotification);
             fxTabs[i].setColour(juce::TextButton::buttonOnColourId, colour);
             fxTabs[i].setColour(juce::TextButton::textColourOffId, effectActive(i) ? colour : ui::dim);
-            fxTabs[i].setAlpha(p.v[FxOn + i] > 0.5f ? 1.0f : 0.4f);
+            fxTabs[i].setAlpha(p.v[FxAllOn] > 0.5f && p.v[FxOn + i] > 0.5f ? 1.0f : 0.4f);
             for (auto* k : effects[i]) { k->setVisible(tab == 1 && i == effect); k->refresh(); }
         }
         for (int i = 0; i < 2; ++i)
-            for (auto* k : pages[i]) { k->setVisible(tab == i * 2); k->refresh(); }
+            for (auto* k : pages[i]) { k->setVisible(tab == i * 2); k->refresh(); k->setAlpha(p.v[tabSwitch(i * 2)] > 0.5f ? 1.0f : 0.4f); }
+        reverse.setAlpha(p.v[FormaOn] > 0.5f ? 1.0f : 0.4f);
+        gate.setAlpha(p.v[FormaOn] > 0.5f ? 1.0f : 0.4f);
+        for (auto& group : effects)
+            for (auto* k : group) k->setAlpha(p.v[FxAllOn] > 0.5f ? 1.0f : 0.4f);
         for (auto* k : quick) k->refresh();
 
         static const ui::Graph::Kind kinds[5] = { ui::Graph::Eq, ui::Graph::Transient, ui::Graph::Filter,
