@@ -196,7 +196,6 @@ struct PadFx
             for (int c = 0; c < 2; ++c)
                 for (int n = 0; n < count; ++n) ch[c][n] = eq[b].tick(ch[c][n], c);
         }
-        gainStage(0);
         const float ta = p.v[TransAtk].load(), ts = p.v[TransSus].load();
         if (on(1) && (ta != 0 || ts != 0))
         {
@@ -252,9 +251,9 @@ struct PadFx
                 }
         }
         gainStage(3);
-        const float thr = p.v[Thresh].load(), makeup = juce::Decibels::decibelsToGain(p.v[Makeup].load());
+        const float thr = p.v[Thresh].load();
         if (! on(4)) comp = 0;
-        if (on(4) && (thr < -0.05f || makeup > 1.001f))
+        if (on(4) && thr < -0.05f)
         {
             const float up = coef(p.v[CompAtk].load(), rate), down = coef(p.v[CompRel].load(), rate);
             const float slope = 1.0f - 1.0f / p.v[Ratio].load();
@@ -262,7 +261,7 @@ struct PadFx
             {
                 const float level = juce::Decibels::gainToDecibels(juce::jmax(std::abs(ch[0][n]), std::abs(ch[1][n])));
                 follow(comp, juce::jmax(0.0f, level - thr) * slope, up, down);   // reduccion en dB
-                const float gain = juce::Decibels::decibelsToGain(-comp) * makeup;
+                const float gain = juce::Decibels::decibelsToGain(-comp);
                 ch[0][n] *= gain; ch[1][n] *= gain;
             }
         }

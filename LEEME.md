@@ -78,10 +78,17 @@ Después reescanea los plugins en tu DAW.
 ## Efectos, capas y exportar
 
 - Un segundo clic en el nombre del efecto seleccionado lo desactiva o activa sin perder sus ajustes.
-- Cada efecto tiene **Gain** (-12 a +12 dB).
+- Transient, Filter, Distortion y Compressor tienen **Gain** (-12 a +12 dB).
 - Clic derecho en un número de capa: aparece una **×**; un clic sobre ella elimina la muestra.
 - Arrastra un pad (o un número de capa) **fuera de la ventana** para llevar el archivo al DAW o al
   escritorio. Se copia el archivo original, sin efectos ni recortes.
+
+## Varios pads, bancos y colores
+
+- **Ctrl + clic** (Cmd en Mac) selecciona varios pads. Lo que cambies en perillas, efectos, curva o color
+  se aplica a todos, conservando las diferencias que ya tenían. Los controles de cada capa (bajo la onda)
+  solo afectan al pad principal.
+- **Clic derecho en "Sample Drum"**: ver dos bancos juntos (A+B o C+D) y elegir el color del programa.
 
 ## Limitaciones de esta versión
 
