@@ -70,7 +70,7 @@ Después reescanea los plugins en tu DAW.
 - **Forma**: Attack y Decay (en "Max" no decae), con Gate y Reverse debajo.
 - Curva de volumen: un clic crea un punto, clic derecho lo borra. **Ctrl + doble clic** sobre la onda
   restablece la curva y los marcadores S y E.
-- Efectos, en el orden en que procesan: EQ, Transient, Filter, Distortion, Compressor.
+- Efectos, en el orden en que procesan: EQ, Filter, Transient, Distortion, Compressor.
   Las gráficas se mueven con el audio del pad seleccionado.
 - **Ctrl+Z** deshace y **Ctrl+Y** (o Ctrl+Shift+Z) rehace. Si el DAW se queda con esas teclas,
   usa las flechas de la barra superior.
@@ -83,12 +83,16 @@ Después reescanea los plugins en tu DAW.
 - Arrastra un pad (o un número de capa) **fuera de la ventana** para llevar el archivo al DAW o al
   escritorio. Se copia el archivo original, sin efectos ni recortes.
 
-## Varios pads, bancos y colores
+## Selección múltiple, bancos y colores
 
-- **Ctrl + clic** (Cmd en Mac) selecciona varios pads. Lo que cambies en perillas, efectos, curva o color
-  se aplica a todos, conservando las diferencias que ya tenían. Los controles de cada capa (bajo la onda)
-  solo afectan al pad principal.
-- **Clic derecho en "Sample Drum"**: ver dos bancos juntos (A+B o C+D) y elegir el color del programa.
+- **Ctrl + clic** (Cmd en Mac) agrega o quita; **Shift + clic** selecciona en cadena; arrastrar con Ctrl o
+  Shift selecciona en barrido. Funciona con pads, con los números de capa y con las fichas de efectos.
+- Con varios pads: perillas, efectos y curva se aplican a todos conservando sus diferencias; renombrar,
+  color, nota MIDI y vaciar (clic derecho) afectan a todos.
+- Con varios efectos elegidos, un clic sobre uno de ellos los apaga o enciende a la vez.
+- **Tab** mientras renombras o eliges color pasa al pad siguiente (Shift + Tab, al anterior).
+- Varios pads pueden tener la **misma nota MIDI**: suenan juntos.
+- **Clic derecho en "Sample Drum"**: ver dos bancos, color del programa y número de compilación.
 
 ## Limitaciones de esta versión
 

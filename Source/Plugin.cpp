@@ -128,12 +128,13 @@ struct Voice
     double pos = 0;
     float velocity = 0, env = 0, level = 1, pitchOffset = 0, panOffset = 0, startOffset = 0;
     bool releasing = false;
+    juce::uint32 event = 0;   // golpe que la creo: los de la misma nota no se cortan entre si
     float killStep = 0, kill = 1;   // killStep > 0 cuando otro golpe corta la voz
     bool active() const { return pad >= 0; }
     void stop() { pad = -1; sample = nullptr; }  // la memoria la libera Processor::purge
 };
 
-// Cadena de efectos de un pad: EQ > transient > filter > distortion > compressor
+// Cadena de efectos de un pad: EQ > filter > transient > distortion > compressor
 struct PadFx
 {
     struct Biquad
@@ -196,23 +197,6 @@ struct PadFx
             for (int c = 0; c < 2; ++c)
                 for (int n = 0; n < count; ++n) ch[c][n] = eq[b].tick(ch[c][n], c);
         }
-        const float ta = p.v[TransAtk].load(), ts = p.v[TransSus].load();
-        if (on(1) && (ta != 0 || ts != 0))
-        {
-            const float quick = coef(1, rate), lazy = coef(30, rate), shortR = coef(50, rate), longR = coef(400, rate);
-            for (int n = 0; n < count; ++n)
-            {
-                const float x = juce::jmax(std::abs(ch[0][n]), std::abs(ch[1][n])) + 1.0e-5f;
-                follow(fast, x, quick, shortR);
-                follow(slow, x, lazy, shortR);
-                follow(tail, x, quick, longR);
-                const float attack = juce::jlimit(0.0f, 12.0f, juce::Decibels::gainToDecibels(fast / juce::jmax(slow, 1.0e-5f)));
-                const float sustain = juce::jlimit(0.0f, 12.0f, juce::Decibels::gainToDecibels(tail / juce::jmax(fast, 1.0e-5f)));
-                const float gain = juce::Decibels::decibelsToGain(ta * attack + ts * sustain);
-                ch[0][n] *= gain; ch[1][n] *= gain;
-            }
-        }
-        gainStage(1);
         if (type > 0)
         {
             // filtro de estado variable (TPT). "Curva" suma etapas: de 12 a 48 dB por octava
@@ -238,6 +222,23 @@ struct PadFx
             }
         }
         gainStage(2);
+        const float ta = p.v[TransAtk].load(), ts = p.v[TransSus].load();
+        if (on(1) && (ta != 0 || ts != 0))
+        {
+            const float quick = coef(1, rate), lazy = coef(30, rate), shortR = coef(50, rate), longR = coef(400, rate);
+            for (int n = 0; n < count; ++n)
+            {
+                const float x = juce::jmax(std::abs(ch[0][n]), std::abs(ch[1][n])) + 1.0e-5f;
+                follow(fast, x, quick, shortR);
+                follow(slow, x, lazy, shortR);
+                follow(tail, x, quick, longR);
+                const float attack = juce::jlimit(0.0f, 12.0f, juce::Decibels::gainToDecibels(fast / juce::jmax(slow, 1.0e-5f)));
+                const float sustain = juce::jlimit(0.0f, 12.0f, juce::Decibels::gainToDecibels(tail / juce::jmax(fast, 1.0e-5f)));
+                const float gain = juce::Decibels::decibelsToGain(ta * attack + ts * sustain);
+                ch[0][n] *= gain; ch[1][n] *= gain;
+            }
+        }
+        gainStage(1);
         if (dist > 0)
         {
             const float drive = juce::Decibels::decibelsToGain(p.v[Drive].load()), out = 1.0f / std::sqrt(drive);
@@ -282,6 +283,8 @@ public:
     std::atomic<juce::uint64> uiTriggers { 0 }, hits { 0 };   // hits: para iluminar los pads
     std::atomic<float> master { 0.0f };
     std::atomic<int> learnPad { -1 };   // pad que espera una nota MIDI
+    std::atomic<juce::uint64> learnMask { 0 };   // otros pads seleccionados que la reciben
+    juce::uint32 event = 0;
     std::atomic<float> uiVelocity { 0.8f };
 
     // senal del pad seleccionado, para que las graficas se muevan con el audio
@@ -329,13 +332,8 @@ public:
         changed.sendChangeMessage();
     }
 
-    // asigna la nota; el pad que la tenia recibe la anterior
-    void setNote(int pad, int note)
-    {
-        const int old = pads[pad].note.load();
-        for (int i = 0; i < numPads; ++i) if (i != pad && pads[i].note.load() == note) pads[i].note = old;
-        pads[pad].note = note;
-    }
+    // varios pads pueden compartir nota: suenan juntos
+    void setNote(int pad, int note) { pads[pad].note = note; }
     void setEnvelope(int pad, const Envelope& e) { const juce::SpinLock::ScopedLockType sl(lock); pads[pad].env = e; }
     juce::AudioFormatManager formats;
     juce::ChangeBroadcaster changed;
@@ -360,7 +358,7 @@ public:
 
         const auto clicks = uiTriggers.exchange(0);
         for (int i = 0; i < numPads; ++i)
-            if (clicks & (juce::uint64(1) << i)) noteOn(i, uiVelocity.load());
+            if (clicks & (juce::uint64(1) << i)) { ++event; noteOn(i, uiVelocity.load()); }
 
         int done = 0;
         for (const auto meta : midi)
@@ -373,7 +371,13 @@ public:
             else if (m.isNoteOnOrOff())
             {
                 const int learn = learnPad.load();
-                if (m.isNoteOn() && learn >= 0) { setNote(learn, m.getNoteNumber()); learnPad = -1; }
+                if (m.isNoteOn() && learn >= 0)
+                {
+                    const auto others = learnMask.load();
+                    for (int i = 0; i < numPads; ++i) if (i == learn || (others & (juce::uint64(1) << i)) != 0) setNote(i, m.getNoteNumber());
+                    learnPad = -1;
+                }
+                if (m.isNoteOn()) ++event;
                 for (int pad = 0; pad < numPads; ++pad)
                 {
                     if (pads[pad].note.load() != m.getNoteNumber()) continue;
@@ -626,7 +630,7 @@ private:
 
         const int group = juce::roundToInt(p.v[Choke].load());
         for (auto& v : voices)
-            if (v.active() && group > 0 && juce::roundToInt(pads[v.pad].v[Choke].load()) == group)
+            if (v.active() && v.event != event && group > 0 && juce::roundToInt(pads[v.pad].v[Choke].load()) == group)
                 v.killStep = (float) (1.0 / (0.003 * rate));
 
         // la humanizacion se sortea una vez por golpe, igual para todas las capas
@@ -641,6 +645,7 @@ private:
             Voice* slot = &voices[0];
             for (auto& v : voices) if (! v.active()) { slot = &v; break; }
             *slot = Voice();
+            slot->event = event;
             slot->sample = p.layers[layer].sample;
             slot->pad = pad;
             slot->layer = layer;

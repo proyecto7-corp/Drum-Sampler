@@ -1,5 +1,8 @@
 // Interfaz de Sample Drum. Se incluye desde Plugin.cpp.
 #pragma once
+#ifndef SD_BUILD
+ #define SD_BUILD 0
+#endif
 #include <complex>
 
 namespace ui
@@ -7,12 +10,14 @@ namespace ui
 // Colores del programa. "Original" es el de siempre; el resto se elige con clic derecho en el titulo.
 struct Skin { const char* name; juce::uint32 bg, card, well, line, text, dim, accent, point; };
 static const Skin skins[] = {
-    { "Original", 0xff0f1222, 0xff1a1f35, 0xff12162a, 0xff2c3354, 0xffe8ebff, 0xff8a91b8, 0xff35d6c3, 0xffffe45e },
+    { "Original",   0xff000000, 0xff111113, 0xff08080a, 0xff2a2a30, 0xfff2f2f4, 0xff85858f, 0xff35d6c3, 0xffffe45e },
+    { "Azul noche", 0xff0f1222, 0xff1a1f35, 0xff12162a, 0xff2c3354, 0xffe8ebff, 0xff8a91b8, 0xff35d6c3, 0xffffe45e },
     { "Negro oro",  0xff070706, 0xff161513, 0xff0e0d0c, 0xff33302a, 0xfff4efe2, 0xff9b9485, 0xffd9b45b, 0xfff4efe2 },
-    { "Blanco",   0xffe6e8ee, 0xffffffff, 0xfff2f3f7, 0xffd0d4df, 0xff1e2230, 0xff6b7185, 0xff0b7f8c, 0xffc07800 },
-    { "Grafito",  0xff1b1d20, 0xff292c31, 0xff202327, 0xff42464e, 0xffeceef1, 0xff979da8, 0xff4fd1c5, 0xffffe45e },
-    { "Negro",    0xff000000, 0xff111113, 0xff08080a, 0xff2a2a30, 0xfff2f2f4, 0xff85858f, 0xff35d6c3, 0xffffe45e },
-    { "Verde oliva", 0xff14170f, 0xff222819, 0xff1a1f13, 0xff3b442a, 0xfff1f4e6, 0xffa4ad8c, 0xffa9c956, 0xffffe45e } };
+    { "Blanco",     0xffe6e8ee, 0xffffffff, 0xfff2f3f7, 0xffd0d4df, 0xff1e2230, 0xff6b7185, 0xff0b7f8c, 0xffc07800 },
+    { "Grafito",    0xff1b1d20, 0xff292c31, 0xff202327, 0xff42464e, 0xffeceef1, 0xff979da8, 0xff4fd1c5, 0xffffe45e },
+    // tomados de las capturas de referencia
+    { "Cian",       0xff1b1e22, 0xff146783, 0xff1b1e22, 0xff3b879d, 0xffffffff, 0xffc4dee6, 0xff4fb0ff, 0xffffe45e },
+    { "Verde",      0xff1a1f18, 0xff66862d, 0xff1a1f18, 0xff8caa52, 0xffffffff, 0xffe3edcd, 0xff4fb0ff, 0xffffe45e } };
 constexpr int numSkins = (int) (sizeof(skins) / sizeof(skins[0]));
 inline juce::Colour bg, card, well, line, text, dim, accent, point;
 inline int skin = 0;
@@ -242,19 +247,24 @@ struct PadButton : public juce::Component
     std::function<void()> onMenu;
     std::function<void(juce::Point<int>, bool)> onDrag;   // posicion en pantalla, soltado
     bool dragging = false;
-    std::function<void()> onPress, onToggle;
+    std::function<void()> onPress;
+    std::function<void(bool, bool)> onModifier;   // Ctrl, Shift
+    std::function<void(juce::Point<int>)> onSweep;   // arrastre con Ctrl o Shift
+    bool sweeping = false;
 
     void mouseDown(const juce::MouseEvent& e) override
     {
         dragging = false;
+        sweeping = ! e.mods.isPopupMenu() && (e.mods.isCommandDown() || e.mods.isShiftDown());
         if (onPress) onPress();
         if (e.mods.isPopupMenu()) onMenu();
-        else if (e.mods.isCommandDown()) onToggle();
+        else if (sweeping) onModifier(e.mods.isCommandDown(), e.mods.isShiftDown());
         else onHit(juce::jlimit(0.05f, 1.0f, 1.0f - e.position.y / getHeight()));
     }
     void mouseDrag(const juce::MouseEvent& e) override
     {
-        if (e.mods.isPopupMenu() || e.mods.isCommandDown() || (! dragging && e.getDistanceFromDragStart() < 12)) return;
+        if (sweeping) { onSweep(e.getScreenPosition()); return; }
+        if (e.mods.isPopupMenu() || (! dragging && e.getDistanceFromDragStart() < 12)) return;
         dragging = true;
         setMouseCursor(juce::MouseCursor::DraggingHandCursor);
         onDrag(e.getScreenPosition(), false);
@@ -873,27 +883,22 @@ struct Graph : public juce::Component
             float top = 0.05f;
             const int count = (int) before.size();
             for (int i = 0; i < count; ++i) top = juce::jmax(top, before[(size_t) i], after[(size_t) i]);
-            const float centre = r.getCentreX(), step = (r.getRight() - centre) / (float) juce::jmax(1, count - 1);
-            const auto shapeOf = [&](const std::vector<float>& levels)
+            // media onda desde la base, con el golpe empezando al 20 % del ancho
+            const float onset = r.getX() + r.getWidth() * 0.2f, step = (r.getRight() - onset) / (float) juce::jmax(1, count - 1);
+            const auto heightOf = [&](float level) { return r.getBottom() - level / top * r.getHeight() * 0.9f; };
+            juce::Path dry;
+            dry.startNewSubPath(r.getX(), r.getBottom());
+            dry.lineTo(onset, r.getBottom());
+            add(r.getX(), r.getBottom());
+            add(onset, r.getBottom());
+            for (int i = 0; i < count; ++i)
             {
-                juce::Path shape;
-                shape.startNewSubPath(r.getX(), mid);
-                shape.lineTo(centre, mid);
-                for (int i = 0; i < count; ++i)
-                    shape.lineTo(centre + step * i, mid - levels[(size_t) i] / top * half);
-                for (int i = count; --i >= 0;)
-                    shape.lineTo(centre + step * i, mid + levels[(size_t) i] / top * half);
-                shape.lineTo(centre, mid);
-                shape.closeSubPath();
-                return shape;
-            };
-            const auto processed = shapeOf(after);
-            g.setColour(colour.withAlpha(0.45f));
-            g.fillPath(processed);
-            g.setColour(colour);
-            g.strokePath(processed, juce::PathStrokeType(1.5f));
+                dry.lineTo(onset + step * i, heightOf(before[(size_t) i]));
+                add(onset + step * i, heightOf(after[(size_t) i]));
+            }
+            stroke(g, path, r.getBottom());
             g.setColour(text.withAlpha(0.6f));
-            g.strokePath(shapeOf(before), juce::PathStrokeType(1.0f));
+            g.strokePath(dry, juce::PathStrokeType(1.0f));
             note(g, "linea blanca: original", r.getRight() - 112, r.getY(), 112);
         }
         else   // forma: attack y decay
@@ -949,14 +954,23 @@ public:
             {
                 bank = i;
                 // con Ctrl solo se cambia la vista, sin perder los pads seleccionados
-                if (juce::ModifierKeys::currentModifiers.isCommandDown()) refresh();
+                if (juce::ModifierKeys::currentModifiers.isCommandDown() || juce::ModifierKeys::currentModifiers.isShiftDown()) refresh();
                 else select(i * padsPerBank + selected % padsPerBank);
             };
             addAndMakeVisible(banks[i]);
         }
         for (int i = 0; i < numCells; ++i)
         {
-            grid[i].onToggle = [this, i] { toggleSelection(padOf(i)); };
+            grid[i].onModifier = [this, i](bool ctrl, bool shift)
+            {
+                if (shift) selectRange(padOf(i), ctrl); else toggleSelection(padOf(i));
+            };
+            grid[i].onSweep = [this](juce::Point<int> screen)
+            {
+                const auto pos = getLocalPoint(nullptr, screen);
+                const int over = padAt(pos.x, pos.y);
+                if (over >= 0) addToSelection(padOf(over));
+            };
             grid[i].onHit = [this, i](float hitVelocity)
             {
                 select(padOf(i));
@@ -968,17 +982,32 @@ public:
                 if ((multi & bit(padOf(i))) == 0) select(padOf(i));
                 juce::PopupMenu m;
                 const juce::Component::SafePointer<Editor> safe(this);
-                m.addItem("Renombrar pad", [safe]
+                const int n = countOf(targets());
+                const auto all = n > 1 ? " (" + juce::String(n) + " pads)" : juce::String();
+                m.addItem("Renombrar" + all, [safe]
                 {
                     juce::MessageManager::callAsync([safe] { if (safe != nullptr) safe->padName.showEditor(); });
                 });
+                m.addItem("Cambiar color" + all, [safe]
+                {
+                    juce::MessageManager::callAsync([safe] { if (safe != nullptr) safe->openPicker(); });
+                });
+                m.addSubMenu("Nota MIDI" + all, noteMenu());
                 m.addItem("Agregar muestras...", [this] { browse(); });
                 m.addSeparator();
                 m.addItem("Copiar todos los ajustes", [this] { copyAll(); });
                 m.addItem("Copiar solo los efectos", [this] { copyEffects(); });
                 addPaste(m);
                 m.addSeparator();
-                m.addItem("Vaciar pad", [this] { proc.clearPad(selected); });
+                m.addItem("Vaciar" + (n > 1 ? all : juce::String(" pad")), [this]
+                {
+                    proc.commit();
+                    const auto mask = targets();
+                    for (int k = 0; k < numPads; ++k) if ((mask & bit(k)) != 0) proc.clearPad(k);
+                    sync();
+                    proc.commit();
+                    refresh();
+                });
                 m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(grid[i]));
             };
             grid[i].onPress = [this] { exporting = false; dragSource = -1; };
@@ -1011,8 +1040,10 @@ public:
             fxTabs[i].onClick = [this, i]
             {
                 if (rightPress) { effect = i; refresh(); }          // clic derecho: solo menu
-                else if (effect == i) toggle(FxOn + i);             // segundo clic: activa o desactiva
-                else { effect = i; refresh(); }
+                else if (modPress) return;                          // Ctrl/Shift: ya atendido
+                else if ((fxMulti & (1u << i)) != 0) toggleEffects();
+                else if (effect == i) { fxMulti = 0; toggle(FxOn + i); }   // segundo clic: activa o desactiva
+                else { effect = i; fxMulti = 0; refresh(); }
             };
             addChildComponent(fxTabs[i]);
         }
@@ -1022,32 +1053,30 @@ public:
             else if (tab == 0) settingsMenu(&graph, "Forma", pageIds(0), true);
         };
 
-        colourButton.onClick = [this]
+        colourButton.onClick = [this] { openPicker(); };
+        noteButton.onClick = [this] { noteMenu().showMenuAsync(juce::PopupMenu::Options().withTargetComponent(noteButton)); };
+        padName.onEditorShow = [this] { if (auto* editor = padName.getCurrentTextEditor()) editor->addKeyListener(&nameTab); };
+        nameTab.onTab = [this](bool back)
         {
             const juce::Component::SafePointer<Editor> safe(this);
-            const int pad = selected;
-            auto picker = std::make_unique<ui::ColourPicker>(ui::padColour(proc, pad),
-                [safe, pad](juce::Colour c)
-                {
-                    if (safe == nullptr) return;
-                    safe->proc.pads[pad].colour = c.getARGB();
-                    safe->refresh();
-                });
-            juce::CallOutBox::launchAsynchronously(std::move(picker), colourButton.getBounds(), this);
-        };
-        noteButton.onClick = [this]
-        {
-            juce::PopupMenu m;
-            const int active = proc.pads[selected].note.load();
-            for (int octave = 0; octave <= 10; ++octave)
+            juce::MessageManager::callAsync([safe, back]
             {
-                juce::PopupMenu sub;
-                for (int n = octave * 12; n < juce::jmin(128, octave * 12 + 12); ++n)
-                    sub.addItem(juce::MidiMessage::getMidiNoteName(n, true, true, 3) + "  (" + juce::String(n) + ")", true, n == active,
-                                [this, n, pad = selected] { proc.setNote(pad, n); refresh(); });
-                m.addSubMenu(juce::MidiMessage::getMidiNoteName(octave * 12, true, true, 3), sub, true, nullptr, active / 12 == octave);
-            }
-            m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(noteButton));
+                if (safe == nullptr) return;
+                safe->padName.hideEditor(false);   // guarda el nombre
+                safe->stepPad(back);
+                safe->padName.showEditor();
+            });
+        };
+        pickerTab.onTab = [this](bool back)
+        {
+            const juce::Component::SafePointer<Editor> safe(this);
+            juce::MessageManager::callAsync([safe, back]
+            {
+                if (safe == nullptr) return;
+                if (safe->pickerBox != nullptr) safe->pickerBox->dismiss();
+                safe->stepPad(back);
+                safe->openPicker();
+            });
         };
         padName.setEditable(true, true);
         padName.setFont(ui::font(15.0f, true));
@@ -1056,12 +1085,17 @@ public:
         padName.setColour(juce::Label::textColourId, ui::text);
         padName.setColour(juce::Label::textWhenEditingColourId, ui::text);
         padName.setTooltip("Clic para renombrar el pad");
-        padName.onTextChange = [this] { proc.pads[selected].name = padName.getText().trim(); refresh(); };
+        padName.onTextChange = [this]
+        {
+            const auto mask = targets();
+            for (int k = 0; k < numPads; ++k) if ((mask & bit(k)) != 0) proc.pads[k].name = padName.getText().trim();
+            refresh();
+        };
         undoButton.onClick = [this] { undo(false); };
         redoButton.onClick = [this] { undo(true); };
-        learn.onClick = [this] { proc.learnPad = proc.learnPad < 0 ? selected : -1; refresh(); };
-        mono.onClick = [this] { if (hasLayer()) { auto& l = proc.pads[selected].layers[layer]; l.mono = ! l.mono.load(); refresh(); } };
-        invert.onClick = [this] { if (hasLayer()) { auto& l = proc.pads[selected].layers[layer]; l.invert = ! l.invert.load(); refresh(); } };
+        learn.onClick = [this] { proc.learnMask = targets(); proc.learnPad = proc.learnPad < 0 ? selected : -1; refresh(); };
+        mono.onClick = [this] { if (hasLayer()) { const bool on = ! proc.pads[selected].layers[layer].mono.load(); forLayers([on](Layer& l) { l.mono = on; }); refresh(); } };
+        invert.onClick = [this] { if (hasLayer()) { const bool on = ! proc.pads[selected].layers[layer].invert.load(); forLayers([on](Layer& l) { l.invert = on; }); refresh(); } };
         flat.onClick = [this]
         {
             proc.setEnvelope(selected, Envelope());
@@ -1077,8 +1111,8 @@ public:
         velocity.onValueChange = [this]
         {
             if (! hasLayer()) return;
-            proc.pads[selected].layers[layer].velLo = (int) velocity.getMinValue();
-            proc.pads[selected].layers[layer].velHi = (int) velocity.getMaxValue();
+            const int lo = (int) velocity.getMinValue(), hi = (int) velocity.getMaxValue();
+            forLayers([lo, hi](Layer& l) { l.velLo = lo; l.velHi = hi; });
             repaint();
         };
         gate.onClick = [this] { toggle(Gate); };
@@ -1090,9 +1124,9 @@ public:
             chips[i].setButtonText(juce::String(i + 1));
             chips[i].onClick = [this, i]
             {
-                if (rightPress) return;                             // clic derecho: solo muestra la (x)
-                if (crossed == i) { crossed = -1; proc.removeLayer(selected, i); }
-                else layer = i;
+                if (rightPress || modPress) return;                 // clic derecho o Ctrl/Shift: ya atendido
+                if (crossed == i) { crossed = -1; removeLayers((layerMulti & (1u << i)) != 0 ? layerMulti : 1u << i); }
+                else { layer = i; layerMulti = 0; }
                 refresh();
             };
             chips[i].setTriggeredOnMouseDown(false);
@@ -1103,7 +1137,7 @@ public:
         layerPitch.setDoubleClickReturnValue(true, 0.0);
         master.setDoubleClickReturnValue(true, 0.0);
         velocity.addMouseListener(this, false);
-        remove.onClick = [this] { proc.removeLayer(selected, layer); };
+        remove.onClick = [this] { removeLayers(layerMask()); };
         for (auto* c : std::initializer_list<juce::Component*> { &wave, &graph, &gate, &reverse, &mode, &add, &remove,
                                                                 &layerVol, &layerPitch, &master,
                                                                 &colourButton, &noteButton, &learn, &padName, &undoButton, &redoButton, &mono, &invert, &flat, &velocity, &split })
@@ -1112,10 +1146,20 @@ public:
 
         layerVol.setRange(-48, 12, 0.1);
         layerVol.setTextValueSuffix(" dB");
-        layerVol.onValueChange = [this] { if (hasLayer()) proc.pads[selected].layers[layer].vol = (float) layerVol.getValue(); };
+        layerVol.onValueChange = [this]
+        {
+            if (! hasLayer()) return;
+            const float delta = (float) layerVol.getValue() - proc.pads[selected].layers[layer].vol.load();
+            forLayers([delta](Layer& l) { l.vol = juce::jlimit(-48.0f, 12.0f, l.vol.load() + delta); });
+        };
         layerPitch.setRange(-24, 24, 0.01);
         layerPitch.setTextValueSuffix(" st");
-        layerPitch.onValueChange = [this] { if (hasLayer()) proc.pads[selected].layers[layer].pitch = (float) layerPitch.getValue(); };
+        layerPitch.onValueChange = [this]
+        {
+            if (! hasLayer()) return;
+            const float delta = (float) layerPitch.getValue() - proc.pads[selected].layers[layer].pitch.load();
+            forLayers([delta](Layer& l) { l.pitch = juce::jlimit(-24.0f, 24.0f, l.pitch.load() + delta); });
+        };
         master.setRange(-48, 12, 0.1);
         master.setTextValueSuffix(" dB");
         master.onValueChange = [this] { proc.master = (float) master.getValue(); };
@@ -1155,7 +1199,12 @@ public:
     {
         rightPress = e.mods.isPopupMenu();
         exporting = false;
-        if (rightPress && e.eventComponent == this && juce::Rectangle<int>(12, 10, 170, 48).contains(e.getPosition())) titleMenu();
+        modPress = ! rightPress && (e.mods.isCommandDown() || e.mods.isShiftDown());
+        // este metodo llega dos veces cuando el clic es sobre el fondo: el menu solo una
+        if (rightPress && e.eventComponent == this && e.eventTime != menuTime
+            && juce::Rectangle<int>(12, 10, 170, 48).contains(e.getPosition())) { menuTime = e.eventTime; titleMenu(); }
+        for (int i = 0; modPress && i < maxLayers; ++i) if (e.eventComponent == &chips[i]) pickLayer(i, e.mods.isShiftDown());
+        for (int i = 0; modPress && i < 5; ++i) if (e.eventComponent == &fxTabs[i]) pickEffect(i, e.mods.isShiftDown());
         for (int i = 0; e.mods.isPopupMenu() && i < 5; ++i)
             if (e.eventComponent == &fxTabs[i]) settingsMenu(&fxTabs[i], fxTabs[i].getButtonText(), effectIds(i));
         int onChip = -1;
@@ -1175,6 +1224,10 @@ public:
     void showEffect(int index) { effect = index; refresh(); }
    #ifdef SD_TEST
     void testToggle(int pad) { toggleSelection(pad); }
+    void testRange(int pad) { selectRange(pad, false); }
+    void testKnob(int i, double v) { quick[i]->slider.setValue(v, juce::sendNotificationSync); }
+    void testSelect(int pad) { select(pad); }
+    void testEffects(int a, int b) { showTab(1); effect = a; fxMulti = 0; pickEffect(b, false); toggleEffects(); }
     void testSync() { sync(); }
     void testDual(bool on) { showDual(on); }
     void testSkin(int i) { applySkin(i); refresh(); }
@@ -1255,7 +1308,7 @@ public:
         place(gate, 808, 646, 160, 32);
 
         for (int i = 0; i < 3; ++i) place(tabs[i], 456 + i * 174, 398, 172, 30);
-        for (int i = 0; i < 5; ++i) place(fxTabs[i], 456 + i * 104, 436, 102, 26);
+        for (int i = 0; i < 5; ++i) place(fxTabs[fxOrder(i)], 456 + i * 104, 436, 102, 26);
         layoutLower();
     }
 
@@ -1345,6 +1398,121 @@ private:
         sync();
         refresh();
     }
+    static int countOf(juce::uint64 mask) { return juce::BigInteger((juce::int64) mask).countNumberOfSetBits(); }
+    juce::uint64 targets() const { return multi | bit(selected); }   // bit 63 incluido
+    void selectRange(int pad, bool keep)   // Shift: desde el pad principal hasta este
+    {
+        mirror();
+        juce::uint64 mask = keep ? targets() : bit(selected);
+        for (int i = juce::jmin(selected, pad); i <= juce::jmax(selected, pad); ++i) mask |= bit(i);
+        multi = mask == bit(selected) ? 0 : mask;
+        sync();
+        refresh();
+    }
+    void addToSelection(int pad)
+    {
+        if ((targets() & bit(pad)) != 0) return;
+        mirror();
+        multi = targets() | bit(pad);
+        sync();
+        refresh();
+    }
+    void stepPad(bool back)   // Tab: pasa al pad siguiente
+    {
+        const int next = (selected + (back ? numPads - 1 : 1)) % numPads;
+        bank = next / padsPerBank;
+        select(next);
+    }
+    void openPicker()
+    {
+        const juce::Component::SafePointer<Editor> safe(this);
+        const auto mask = targets();
+        auto picker = std::make_unique<ui::ColourPicker>(ui::padColour(proc, selected),
+            [safe, mask](juce::Colour c)
+            {
+                if (safe == nullptr) return;
+                for (int k = 0; k < numPads; ++k) if ((mask & bit(k)) != 0) safe->proc.pads[k].colour = c.getARGB();
+                safe->refresh();
+            });
+        auto* content = picker.get();
+        auto& box = juce::CallOutBox::launchAsynchronously(std::move(picker), colourButton.getBounds(), this);
+        pickerBox = &box;
+        box.addKeyListener(&pickerTab);
+        content->setWantsKeyboardFocus(true);
+        content->addKeyListener(&pickerTab);
+    }
+    juce::PopupMenu noteMenu()
+    {
+        juce::PopupMenu m;
+        const int active = proc.pads[selected].note.load();
+        for (int octave = 0; octave <= 10; ++octave)
+        {
+            juce::PopupMenu sub;
+            for (int n = octave * 12; n < juce::jmin(128, octave * 12 + 12); ++n)
+                sub.addItem(juce::MidiMessage::getMidiNoteName(n, true, true, 3) + "  (" + juce::String(n) + ")", true, n == active,
+                            [this, n, mask = targets()]
+                            {
+                                for (int k = 0; k < numPads; ++k) if ((mask & bit(k)) != 0) proc.setNote(k, n);
+                                refresh();
+                            });
+            m.addSubMenu(juce::MidiMessage::getMidiNoteName(octave * 12, true, true, 3), sub, true, nullptr, active / 12 == octave);
+        }
+        return m;
+    }
+    juce::uint32 layerMask() const { return layerMulti != 0 ? layerMulti : 1u << layer; }
+    juce::uint32 effectMask() const { return fxMulti != 0 ? fxMulti : 1u << effect; }
+    template <typename F> void forLayers(F change)
+    {
+        for (int i = 0; i < proc.pads[selected].numLayers; ++i)
+            if ((layerMask() & (1u << i)) != 0) change(proc.pads[selected].layers[i]);
+    }
+    void removeLayers(juce::uint32 mask)
+    {
+        proc.commit();
+        for (int i = proc.pads[selected].numLayers; --i >= 0;)
+            if ((mask & (1u << i)) != 0) proc.removeLayer(selected, i);
+        layerMulti = 0;
+        layer = 0;
+        proc.commit();
+        refresh();
+    }
+    void pickLayer(int i, bool range)
+    {
+        juce::uint32 mask = layerMask();
+        if (range) for (int k = juce::jmin(layer, i); k <= juce::jmax(layer, i); ++k) mask |= 1u << k;
+        else if (mask != (1u << i)) mask ^= 1u << i;
+        if ((mask & (1u << layer)) == 0)
+            for (int k = 0; k < maxLayers; ++k) if ((mask & (1u << k)) != 0) { layer = k; break; }
+        layerMulti = mask;
+        refresh();
+    }
+    void pickEffect(int i, bool range)
+    {
+        juce::uint32 mask = effectMask();
+        if (range)
+        {
+            const int a = fxPosition(effect), b = fxPosition(i);
+            for (int k = juce::jmin(a, b); k <= juce::jmax(a, b); ++k) mask |= 1u << fxOrder(k);
+        }
+        else if (mask != (1u << i)) mask ^= 1u << i;
+        if ((mask & (1u << effect)) == 0)
+            for (int k = 0; k < 5; ++k) if ((mask & (1u << k)) != 0) { effect = k; break; }
+        fxMulti = mask;
+        refresh();
+    }
+    void toggleEffects()   // apaga todos los elegidos; si ya estan apagados, los enciende
+    {
+        bool anyOn = false;
+        for (int k = 0; k < 5; ++k) anyOn = anyOn || ((fxMulti & (1u << k)) != 0 && proc.pads[selected].v[FxOn + k] > 0.5f);
+        mirror();
+        for (int p = 0; p < numPads; ++p)
+            for (int k = 0; (targets() & bit(p)) != 0 && k < 5; ++k)
+                if ((fxMulti & (1u << k)) != 0) proc.pads[p].v[FxOn + k] = anyOn ? 0.0f : 1.0f;
+        sync();
+        refresh();
+    }
+    static int fxOrder(int position) { static const int order[5] = { 0, 2, 1, 3, 4 }; return order[position]; }
+    static int fxPosition(int id) { return id == 1 ? 2 : id == 2 ? 1 : id; }
     void undo(bool redo)
     {
         if (redo) proc.redo(); else proc.undo();
@@ -1384,6 +1552,8 @@ private:
         m.addSectionHeader("Color del programa");
         for (int i = 0; i < ui::numSkins; ++i)
             m.addItem(ui::skins[i].name, true, i == ui::skin, [this, i] { applySkin(i); savePrefs(); refresh(); });
+        m.addSeparator();
+        m.addItem("Version 1.0 (compilacion " + juce::String(SD_BUILD) + ")", false, false, [] {});
         m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withTargetScreenArea(localAreaToGlobal(juce::Rectangle<int>(24, 40, 1, 1))));
     }
     juce::TextButton banks[4], tabs[3], fxTabs[5], chips[maxLayers],
@@ -1401,6 +1571,21 @@ private:
                    undoButton { ui::IconButton::Undo, "Deshacer (Ctrl+Z)" }, redoButton { ui::IconButton::Redo, "Rehacer (Ctrl+Y)" };
     juce::TextButton mono { "Mono" }, invert { "Inv. fase" }, split { "Repartir" };
     juce::Slider velocity;
+    juce::uint32 layerMulti = 0, fxMulti = 0;   // capas y efectos elegidos con Ctrl o Shift
+    int layerPad = 0;
+    bool modPress = false;
+    juce::Time menuTime;
+    struct TabKey : public juce::KeyListener
+    {
+        std::function<void(bool)> onTab;
+        bool keyPressed(const juce::KeyPress& k, juce::Component*) override
+        {
+            if (k.getKeyCode() != juce::KeyPress::tabKey) return false;
+            onTab(k.getModifiers().isShiftDown());
+            return true;
+        }
+    } nameTab, pickerTab;
+    juce::Component::SafePointer<juce::CallOutBox> pickerBox;
     int shownSkin = 0, shownNote = -1, dragSource = -1, crossed = -1;   // crossed: muestra que muestra la (x)
     bool waiting = false, rightPress = false, exporting = false;
     juce::OwnedArray<ui::Knob> quick, pages[2], effects[5];
@@ -1551,11 +1736,26 @@ private:
     }
     void mouseDrag(const juce::MouseEvent& e) override   // arrastrar un numero de capa fuera del plugin
     {
-        if (exporting || e.mods.isPopupMenu() || getLocalBounds().contains(e.getEventRelativeTo(this).getPosition())) return;
+        if (exporting || e.mods.isPopupMenu()) return;
+        const auto pos = e.getEventRelativeTo(this).getPosition();
+        if (modPress)   // barrido sobre numeros de capa o efectos
+        {
+            for (int i = 0; i < proc.pads[selected].numLayers; ++i)
+                if (chips[i].getBounds().contains(pos) && (layerMask() & (1u << i)) == 0) { layerMulti = layerMask() | (1u << i); refresh(); }
+            for (int i = 0; i < 5; ++i)
+                if (tab == 1 && fxTabs[i].getBounds().contains(pos) && (effectMask() & (1u << i)) == 0) { fxMulti = effectMask() | (1u << i); refresh(); }
+            return;
+        }
+        if (getLocalBounds().contains(pos)) return;
         for (int i = 0; i < proc.pads[selected].numLayers; ++i)
         {
-            const auto path = proc.pads[selected].layers[i].path;
-            if (e.eventComponent == &chips[i] && juce::File(path).existsAsFile()) exportFiles({ path }, &chips[i]);
+            if (e.eventComponent != &chips[i]) continue;
+            const auto mask = (layerMask() & (1u << i)) != 0 ? layerMask() : 1u << i;
+            juce::StringArray files;
+            for (int k = 0; k < proc.pads[selected].numLayers; ++k)
+                if ((mask & (1u << k)) != 0 && juce::File(proc.pads[selected].layers[k].path).existsAsFile())
+                    files.addIfNotAlreadyThere(proc.pads[selected].layers[k].path);
+            exportFiles(files, &chips[i]);
         }
     }
     void browse()
@@ -1627,6 +1827,8 @@ private:
         const auto& p = proc.pads[selected];
         const auto colour = ui::padColour(proc, selected);
         layer = juce::jlimit(0, juce::jmax(0, p.numLayers - 1), layer);
+        if (layerPad != selected) { layerMulti = 0; layerPad = selected; }
+        layerMulti &= (1u << p.numLayers) - 1u;
 
         for (int i = 0; i < 4; ++i)
             banks[i].setToggleState(dual ? i / 2 == bank / 2 : i == bank, juce::dontSendNotification);
@@ -1647,14 +1849,14 @@ private:
         {
             chips[i].setVisible(i < p.numLayers);
             chips[i].setButtonText(i == crossed ? juce::String::fromUTF8("\xc3\x97") : juce::String(i + 1));
-            chips[i].setToggleState(i == layer, juce::dontSendNotification);
+            chips[i].setToggleState((layerMask() & (1u << i)) != 0, juce::dontSendNotification);
             chips[i].setColour(juce::TextButton::buttonOnColourId, colour);
         }
         for (int i = 0; i < 3; ++i) tabs[i].setToggleState(i == tab, juce::dontSendNotification);
         for (int i = 0; i < 5; ++i)
         {
             fxTabs[i].setVisible(tab == 1);
-            fxTabs[i].setToggleState(i == effect, juce::dontSendNotification);
+            fxTabs[i].setToggleState((effectMask() & (1u << i)) != 0, juce::dontSendNotification);
             fxTabs[i].setColour(juce::TextButton::buttonOnColourId, colour);
             fxTabs[i].setColour(juce::TextButton::textColourOffId, effectActive(i) ? colour : ui::dim);
             fxTabs[i].setAlpha(p.v[FxOn + i] > 0.5f ? 1.0f : 0.4f);
