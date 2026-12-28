@@ -101,6 +101,14 @@ Después reescanea los plugins en tu DAW.
 - Clic en un número de capa: suena solo esa muestra. Con varias elegidas suenan juntas.
 - Teclas **1-9**: suena la capa correspondiente del pad seleccionado (si es parte de una selección, suenan todas).
 
+## Salidas, borrado y curva
+
+- **16 salidas estéreo**: el cuarto botón bajo el nombre elige la salida Stereo 1-16 del pad (o de todos los
+  seleccionados). Activa las salidas extra en tu DAW; si una no está activada, el pad suena por la 1.
+- **Supr** vacía el pad o pads seleccionados; **Ctrl+Z** los recupera.
+- **Doble clic** sobre un punto de la curva lo quita.
+- Cada capa tiene **Vol, Pan y Tono** propios.
+
 ## Limitaciones de esta versión
 
 - El proyecto guarda las **rutas** de las muestras, no el audio: no muevas los archivos.

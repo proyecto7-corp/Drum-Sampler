@@ -179,10 +179,11 @@ struct Knob : public juce::Component
 // Boton cuadrado con icono, sin texto (el nombre sale al pasar el mouse)
 struct IconButton : public juce::Button
 {
-    enum Kind { ColourDot, Midi, Note, Reset, Add, Remove, Undo, Redo };
+    enum Kind { ColourDot, Midi, Note, Reset, Add, Remove, Undo, Redo, Output };
     IconButton(Kind k, const juce::String& tip) : juce::Button(tip), kind(k) { setTooltip(tip); }
     Kind kind;
     juce::Colour tint;
+    juce::String number;   // salida elegida
     void paintButton(juce::Graphics& g, bool over, bool down) override
     {
         const auto r = getLocalBounds().toFloat().reduced(1.0f);
@@ -201,6 +202,7 @@ struct IconButton : public juce::Button
         switch (kind)
         {
             case ColourDot: g.setColour(tint); dot(c.x, c.y, u * 2.3f); return;
+            case Output: g.setFont(font(15.0f, true)); g.drawText(number, r, juce::Justification::centred); return;
             case Midi:
                 g.drawEllipse(juce::Rectangle<float>(u * 2.6f, u * 2.6f).withCentre(c), 1.6f);
                 for (int i = 0; i < 5; ++i)
@@ -299,7 +301,6 @@ struct PadButton : public juce::Component
         auto inner = getLocalBounds().reduced(10, 8);
         g.setFont(font(11.0f));
         g.setColour(dim);
-        g.drawText(juce::String(pad + 1), inner, juce::Justification::topLeft);
         g.drawText(juce::MidiMessage::getMidiNoteName(note, true, true, 3), inner, juce::Justification::topRight);
         g.setFont(font(13.0f, true));
         g.setColour(name.isNotEmpty() ? text : lift(line, 0.4f));
@@ -472,7 +473,17 @@ struct Wave : public juce::Component
     }
     void mouseDoubleClick(const juce::MouseEvent& e) override
     {
-        if (! (e.mods.isCtrlDown() || e.mods.isCommandDown())) return;
+        if (! (e.mods.isCtrlDown() || e.mods.isCommandDown()))   // doble clic: quita el punto
+        {
+            auto env = proc.pads[selected].env;
+            const int point = pointAt(e.position);
+            if (e.mods.isPopupMenu() || point <= 0 || point >= env.n - 1) return;   // S y E no se quitan
+            env.remove(point);
+            proc.setEnvelope(selected, env);
+            dragging = None;
+            onEdit();
+            return;
+        }
         proc.setEnvelope(selected, Envelope());
         proc.pads[selected].v[Start] = 0.0f;
         proc.pads[selected].v[End] = 1.0f;
@@ -1008,15 +1019,7 @@ public:
                 m.addItem("Copiar solo los efectos", [this] { copyEffects(); });
                 addPaste(m);
                 m.addSeparator();
-                m.addItem("Vaciar" + (n > 1 ? all : juce::String(" pad")), [this]
-                {
-                    proc.commit();
-                    const auto mask = targets();
-                    for (int k = 0; k < numPads; ++k) if ((mask & bit(k)) != 0) proc.clearPad(k);
-                    sync();
-                    proc.commit();
-                    refresh();
-                });
+                m.addItem("Vaciar" + (n > 1 ? all : juce::String(" pad")), [this] { clearTargets(); });
                 m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(grid[i]));
             };
             grid[i].onPress = [this] { exporting = false; dragSource = -1; };
@@ -1064,6 +1067,22 @@ public:
 
         colourButton.onClick = [this] { openPicker(); };
         noteButton.onClick = [this] { noteMenu().showMenuAsync(juce::PopupMenu::Options().withTargetComponent(noteButton)); };
+        output.onClick = [this]
+        {
+            juce::PopupMenu m;
+            const int active = juce::roundToInt(proc.pads[selected].v[Out].load());
+            for (int i = 0; i < Processor::numOutputs; ++i)
+                m.addItem("Stereo " + juce::String(i + 1), true, i == active, [this, i]
+                {
+                    proc.commit();
+                    const auto mask = targets();
+                    for (int k = 0; k < numPads; ++k) if ((mask & bit(k)) != 0) proc.pads[k].v[Out] = (float) i;
+                    sync();
+                    proc.commit();
+                    refresh();
+                });
+            m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(output));
+        };
         padName.onEditorShow = [this] { if (auto* editor = padName.getCurrentTextEditor()) editor->addKeyListener(&nameTab); };
         nameTab.onTab = [this](bool back)
         {
@@ -1135,6 +1154,11 @@ public:
             {
                 if (rightPress || modPress) return;                 // clic derecho o Ctrl/Shift: ya atendido
                 if ((crossed & (1u << i)) != 0) { const auto doomed = crossed; crossed = 0; removeLayers(doomed); }
+                else if ((layerMulti & (1u << i)) != 0 && (layerMulti & (layerMulti - 1)) != 0)
+                {
+                    layer = i;                                      // sigue la seleccion: suenan juntas
+                    proc.preview(selected, layerMulti, true);
+                }
                 else { layer = i; layerMulti = 0; proc.preview(selected, 1u << i, true); }
                 refresh();
             };
@@ -1143,18 +1167,31 @@ public:
         }
         add.onClick = [this] { browse(); };
         layerVol.setDoubleClickReturnValue(true, 0.0);
+        layerPan.setDoubleClickReturnValue(true, 0.0);
         layerPitch.setDoubleClickReturnValue(true, 0.0);
         master.setDoubleClickReturnValue(true, 0.0);
         velocity.addMouseListener(this, false);
         remove.onClick = [this] { removeLayers(layerMask()); };
         for (auto* c : std::initializer_list<juce::Component*> { &wave, &graph, &gate, &reverse, &mode, &add, &remove,
-                                                                &layerVol, &layerPitch, &master,
-                                                                &colourButton, &noteButton, &learn, &padName, &undoButton, &redoButton, &mono, &invert, &flat, &velocity, &split })
+                                                                &layerVol, &layerPan, &layerPitch, &master,
+                                                                &colourButton, &noteButton, &output, &learn, &padName, &undoButton, &redoButton, &mono, &invert, &flat, &velocity, &split })
             addAndMakeVisible(c);
         wave.onEdit = [this] { mirror(); wave.repaint(); graph.repaint(); };
 
+        for (auto* s : { &layerVol, &layerPan, &layerPitch })
+        {
+            s->setTextBoxStyle(juce::Slider::TextBoxRight, false, 42, 22);
+            s->setSliderSnapsToMousePosition(false);   // arrastre relativo: preciso aunque la linea sea corta
+            s->setMouseDragSensitivity(220);
+        }
+        layerPan.setRange(-1, 1, 0.01);
+        layerPan.onValueChange = [this]
+        {
+            if (! hasLayer()) return;
+            const float delta = (float) layerPan.getValue() - proc.pads[selected].layers[layer].pan.load();
+            forLayers([delta](Layer& l) { l.pan = juce::jlimit(-1.0f, 1.0f, l.pan.load() + delta); });
+        };
         layerVol.setRange(-48, 12, 0.1);
-        layerVol.setTextValueSuffix(" dB");
         layerVol.onValueChange = [this]
         {
             if (! hasLayer()) return;
@@ -1162,7 +1199,6 @@ public:
             forLayers([delta](Layer& l) { l.vol = juce::jlimit(-48.0f, 12.0f, l.vol.load() + delta); });
         };
         layerPitch.setRange(-24, 24, 0.01);
-        layerPitch.setTextValueSuffix(" st");
         layerPitch.onValueChange = [this]
         {
             if (! hasLayer()) return;
@@ -1200,6 +1236,7 @@ public:
         const int code = key.getKeyCode();
         if (! key.getModifiers().isCommandDown())
         {
+            if (code == juce::KeyPress::deleteKey || code == juce::KeyPress::backspaceKey) { clearTargets(); return true; }
             if (code >= '1' && code <= '9') return playDigit(code - '1');
             for (int i = 0; i < 9; ++i) if (code == juce::KeyPress::numberPad1 + i) return playDigit(i);
             return false;
@@ -1251,6 +1288,7 @@ public:
     void testSelect(int pad) { select(pad); }
     void testEffects(int a, int b) { showTab(1); effect = a; fxMulti = 0; pickEffect(b, false); toggleEffects(); }
     void testSync() { sync(); }
+    void testKey(int code, bool ctrl) { keyPressed(juce::KeyPress(code, ctrl ? juce::ModifierKeys::commandModifier : 0, 0)); }
     void testDual(bool on) { showDual(on); }
     void testSkin(int i) { applySkin(i); refresh(); }
    #endif
@@ -1281,7 +1319,8 @@ public:
         g.setFont(ui::font(12.0f));
         g.setColour(ui::dim);
         g.drawText("Vol", 456, 308, 30, 26, juce::Justification::centredLeft);
-        g.drawText("Tono", 642, 308, 36, 26, juce::Justification::centredLeft);
+        g.drawText("Pan", 580, 308, 30, 26, juce::Justification::centredLeft);
+        g.drawText("Tono", 704, 308, 32, 26, juce::Justification::centredLeft);
         g.drawText("Vel", 456, 340, 30, 26, juce::Justification::centredLeft);
         if (hasLayer())
         {
@@ -1310,9 +1349,11 @@ public:
 
         for (int i = 0; i < quick.size(); ++i) quick[i]->setBounds(20 + x / 2 + i * 101, 508, 100, 116);
         padName.setBounds(62 + x / 2, 638, 320, 32);
-        colourButton.setBounds(160 + x / 2, 680, 36, 34);
-        learn.setBounds(204 + x / 2, 680, 36, 34);
-        noteButton.setBounds(248 + x / 2, 680, 36, 34);
+        // cuatro botones centrados bajo el nombre
+        colourButton.setBounds(138 + x / 2, 680, 36, 34);
+        learn.setBounds(182 + x / 2, 680, 36, 34);
+        noteButton.setBounds(226 + x / 2, 680, 36, 34);
+        output.setBounds(270 + x / 2, 680, 36, 34);
 
         place(mode, 456, 78, 130, 28);
         place(flat, 872, 78, 32, 28);
@@ -1322,8 +1363,10 @@ public:
         place(wave, 456, 146, 520, 156);
         place(velocity, 486, 340, 351, 26);
         place(split, 904, 340, 72, 26);
-        place(layerVol, 486, 308, 150, 26);
-        place(layerPitch, 678, 308, 150, 26);
+        // Vol, Pan y Tono en tres columnas iguales
+        place(layerVol, 480, 308, 96, 26);
+        place(layerPan, 606, 308, 96, 26);
+        place(layerPitch, 734, 308, 96, 26);
         place(mono, 836, 308, 62, 26);
         place(invert, 904, 308, 72, 26);
         place(reverse, 808, 602, 160, 32);
@@ -1392,7 +1435,7 @@ private:
             {
                 const float now = p.v[k].load();
                 if (now == base[k]) continue;
-                const bool choice = k == Choke || k == Gate || k == Reverse || k == Mode || k == FiltType || k == DistType
+                const bool choice = k == Out || k == Choke || k == Gate || k == Reverse || k == Mode || k == FiltType || k == DistType
                                     || (k >= FxOn && k < FxGain);
                 // frecuencias y tiempos se mueven en proporcion, el resto sumando la misma cantidad
                 const bool ratio = k == Decay || k == Cutoff || k == CompAtk || k == CompRel || (k >= EqFreq && k < EqEnd);
@@ -1437,6 +1480,15 @@ private:
         mirror();
         multi = targets() | bit(pad);
         sync();
+        refresh();
+    }
+    void clearTargets()   // vacia los pads elegidos; Ctrl+Z los recupera
+    {
+        proc.commit();
+        const auto mask = targets();
+        for (int k = 0; k < numPads; ++k) if ((mask & bit(k)) != 0) proc.clearPad(k);
+        sync();
+        proc.commit();
         refresh();
     }
     void stepPad(bool back)   // Tab: pasa al pad siguiente
@@ -1605,9 +1657,11 @@ private:
     int ticks = 0;
     juce::Slider master { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight },
                  layerVol { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight },
+                 layerPan { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight },
                  layerPitch { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     ui::IconButton colourButton { ui::IconButton::ColourDot, "Color del pad" }, learn { ui::IconButton::Midi, "Detectar MIDI" },
                    noteButton { ui::IconButton::Note, "Nota MIDI" }, flat { ui::IconButton::Reset, "Restablecer curva" },
+                   output { ui::IconButton::Output, "Salida" },
                    undoButton { ui::IconButton::Undo, "Deshacer (Ctrl+Z)" }, redoButton { ui::IconButton::Redo, "Rehacer (Ctrl+Y)" };
     juce::TextButton mono { "Mono" }, invert { "Inv. fase" }, split { "Repartir" };
     juce::Slider velocity;
@@ -1924,6 +1978,9 @@ private:
         mode.setSelectedItemIndex(juce::roundToInt(p.v[Mode].load()), juce::dontSendNotification);
         shownNote = p.note.load();
         waiting = proc.learnPad >= 0;
+        output.number = juce::String(juce::roundToInt(p.v[Out].load()) + 1);
+        output.setTooltip("Stereo " + output.number);
+        output.repaint();
         noteButton.setTooltip("Nota MIDI: " + juce::MidiMessage::getMidiNoteName(shownNote, true, true, 3));
         learn.setTooltip(waiting ? "Toca una nota..." : "Detectar MIDI");
         learn.setToggleState(waiting, juce::dontSendNotification);
@@ -1943,6 +2000,8 @@ private:
         remove.setEnabled(hasLayer());
         layerVol.setEnabled(hasLayer());
         layerPitch.setEnabled(hasLayer());
+        layerPan.setEnabled(hasLayer());
+        layerPan.setValue(hasLayer() ? p.layers[layer].pan.load() : 0.0f, juce::dontSendNotification);
         layerVol.setValue(hasLayer() ? p.layers[layer].vol.load() : 0.0f, juce::dontSendNotification);
         layerPitch.setValue(hasLayer() ? p.layers[layer].pitch.load() : 0.0f, juce::dontSendNotification);
         master.setValue(proc.master.load(), juce::dontSendNotification);

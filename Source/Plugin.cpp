@@ -23,7 +23,8 @@ enum {
     EqGain, EqFreq = EqGain + 6, EqQ = EqFreq + 6, EqEnd = EqQ + 5,
     Thresh, Ratio, CompAtk, CompRel, Makeup, TransAtk, TransSus,
     FxOn, FxGain = FxOn + 5,   // en el orden EQ, Transient, Filter, Distortion, Compressor
-    numSettings = FxGain + 5 };
+    Out = FxGain + 5,          // salida: 0 = Output 1 (principal)
+    numSettings };
 static const Setting settings[numSettings] = {
     { "vol", "Volumen", -48, 12, 0, 0.1f },   { "pan", "Paneo", -1, 1, 0, 0.01f },
     { "pitch", "Tono", -24, 24, 0, 0.01f },   { "atk", "Attack", 0, 2, 0, 0.001f },
@@ -65,16 +66,18 @@ static const Setting settings[numSettings] = {
     { "on5", "Compressor on", 0, 1, 1, 1 },
     { "gain1", "Gain", -12, 12, 0, 0.1f },         { "gain2", "Gain", -12, 12, 0, 0.1f },
     { "gain3", "Gain", -12, 12, 0, 0.1f },         { "gain4", "Gain", -12, 12, 0, 0.1f },
-    { "gain5", "Gain", -12, 12, 0, 0.1f } };
+    { "gain5", "Gain", -12, 12, 0, 0.1f },
+    { "out", "Salida", 0, 15, 0, 1 }
+};
 
 struct Layer
 {
     Sample::Ptr sample;            // nullptr si el archivo no se encontro
     juce::String path;
-    std::atomic<float> vol { 0 }, pitch { 0 };
+    std::atomic<float> vol { 0 }, pitch { 0 }, pan { 0 };
     std::atomic<bool> mono { false }, invert { false };
     std::atomic<int> velLo { 1 }, velHi { 127 };
-    void copyFrom(const Layer& o) { sample = o.sample; path = o.path; vol = o.vol.load(); pitch = o.pitch.load(); mono = o.mono.load(); invert = o.invert.load(); velLo = o.velLo.load(); velHi = o.velHi.load(); }
+    void copyFrom(const Layer& o) { sample = o.sample; path = o.path; vol = o.vol.load(); pitch = o.pitch.load(); pan = o.pan.load(); mono = o.mono.load(); invert = o.invert.load(); velLo = o.velLo.load(); velHi = o.velHi.load(); }
 };
 
 // Curva de volumen entre S y E: puntos libres (x, y en 0..1) y curvatura de cada tramo
@@ -273,7 +276,14 @@ struct PadFx
 class Processor : public juce::AudioProcessor
 {
 public:
-    Processor() : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true))
+    static constexpr int numOutputs = 16;
+    static BusesProperties buses()   // la principal mas 15 opcionales que activa el DAW
+    {
+        auto b = BusesProperties().withOutput("Stereo 1", juce::AudioChannelSet::stereo(), true);
+        for (int i = 2; i <= numOutputs; ++i) b = b.withOutput("Stereo " + juce::String(i), juce::AudioChannelSet::stereo(), false);
+        return b;
+    }
+    Processor() : AudioProcessor(buses())
     {
         formats.registerBasicFormats();
         for (int i = 0; i < numPads; ++i) pads[i].note = firstNote + i;
@@ -358,6 +368,8 @@ public:
     void releaseResources() override {}
     bool isBusesLayoutSupported(const BusesLayout& l) const override
     {
+        for (const auto& set : l.outputBuses)
+            if (! set.isDisabled() && set != juce::AudioChannelSet::stereo()) return false;
         return l.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
     }
 
@@ -522,6 +534,7 @@ public:
                 addLayer(i, read(juce::File(path)), path,
                          (float) l->getDoubleAttribute("vol"), (float) l->getDoubleAttribute("pitch"));
                 auto& layer = pads[i].layers[pads[i].numLayers - 1];
+                layer.pan = juce::jlimit(-1.0f, 1.0f, (float) l->getDoubleAttribute("pan"));
                 layer.mono = l->getIntAttribute("mono") != 0;
                 layer.invert = l->getIntAttribute("inv") != 0;
                 layer.velLo = juce::jlimit(1, 127, l->getIntAttribute("lo", 1));
@@ -592,6 +605,7 @@ private:
                 l->setAttribute("file", pads[i].layers[j].path);
                 l->setAttribute("vol", (double) pads[i].layers[j].vol.load());
                 l->setAttribute("pitch", (double) pads[i].layers[j].pitch.load());
+                l->setAttribute("pan", (double) pads[i].layers[j].pan.load());
                 l->setAttribute("mono", (int) pads[i].layers[j].mono.load());
                 l->setAttribute("inv", (int) pads[i].layers[j].invert.load());
                 l->setAttribute("lo", pads[i].layers[j].velLo.load());
@@ -725,7 +739,11 @@ private:
                     scopeCount = position + (juce::uint32) size;
                 }
                 const float gain = juce::Decibels::decibelsToGain(pads[pad].v[Volume].load());
-                for (int ch = 0; ch < 2; ++ch) out.addFrom(ch, startSample + offset, scratch, ch, 0, size, gain);
+                // si el DAW no tiene activada esa salida, el pad suena por la principal
+                int bus = juce::roundToInt(pads[pad].v[Out].load());
+                if (bus >= getBusCount(false) || getChannelCountOfBus(false, bus) != 2) bus = 0;
+                auto target = getBusBuffer(out, false, bus);
+                for (int ch = 0; ch < 2; ++ch) target.addFrom(ch, startSample + offset, scratch, ch, 0, size, gain);
 
                 if (playing) fx[pad].remaining = (int) (rate * 0.5);
                 else if ((fx[pad].remaining -= size) <= 0) fx[pad].reset();
@@ -748,7 +766,7 @@ private:
         const auto& layer = p.layers[v.layer];
         const bool mono = layer.mono.load() && data.getNumChannels() > 1;
         const float gain = juce::Decibels::decibelsToGain(layer.vol.load()) * v.velocity * (layer.invert.load() ? -1.0f : 1.0f);
-        const float angle = (juce::jlimit(-1.0f, 1.0f, p.v[Pan].load() + v.panOffset) + 1.0f) * pi * 0.25f;
+        const float angle = (juce::jlimit(-1.0f, 1.0f, p.v[Pan].load() + p.layers[v.layer].pan.load() + v.panOffset) + 1.0f) * pi * 0.25f;
         const float panGain[2] = { std::cos(angle) * 1.41421356f, std::sin(angle) * 1.41421356f };
         const float attack = p.v[Attack].load(), decay = p.v[Decay].load();
         const float fall = decay < 7.999f ? (float) std::exp(std::log(0.001) / (decay * rate)) : 1.0f;
