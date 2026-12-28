@@ -182,7 +182,6 @@ struct IconButton : public juce::Button
     IconButton(Kind k, const juce::String& tip) : juce::Button(tip), kind(k) { setTooltip(tip); }
     Kind kind;
     juce::Colour tint;
-    juce::String caption;   // nombre visible a la derecha del icono
     void paintButton(juce::Graphics& g, bool over, bool down) override
     {
         const auto r = getLocalBounds().toFloat().reduced(1.0f);
@@ -192,16 +191,8 @@ struct IconButton : public juce::Button
         g.setColour(line);
         g.drawRoundedRectangle(r, 6.0f, 1.0f);
         g.setColour((on ? bg : ui::text).withAlpha(isEnabled() ? 1.0f : 0.3f));
-        auto area = r;
-        if (caption.isNotEmpty())
-        {
-            const auto iconArea = area.removeFromLeft(area.getHeight());
-            g.setFont(font(13.0f));
-            g.drawText(caption, area.withTrimmedRight(6.0f), juce::Justification::centredLeft);
-            area = iconArea;
-        }
-        const auto c = area.getCentre();
-        const float u = juce::jmin(area.getWidth(), area.getHeight()) * 0.27f;
+        const auto c = r.getCentre();
+        const float u = juce::jmin(r.getWidth(), r.getHeight()) * 0.27f;
         const juce::PathStrokeType pen(1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
         juce::Path p;
         const auto dot = [&](float x, float y, float d) { g.fillEllipse(juce::Rectangle<float>(d, d).withCentre({ x, y })); };
@@ -963,9 +954,6 @@ public:
     explicit Editor(Processor& p) : AudioProcessorEditor(p), proc(p), wave(p, selected, layer), graph(p, selected, layer)
     {
         setLookAndFeel(&look);
-        flat.caption = "Restablecer";
-        add.caption = "Agregar";
-        remove.caption = "Quitar";
         for (int i = 0; i < 4; ++i)
         {
             banks[i].setButtonText(juce::String::charToString((juce::juce_wchar) ('A' + i)));
@@ -1312,9 +1300,9 @@ public:
         noteButton.setBounds(248 + x / 2, 680, 36, 34);
 
         place(mode, 456, 78, 130, 28);
-        place(flat, 678, 78, 118, 28);
-        place(add, 800, 78, 92, 28);
-        place(remove, 896, 78, 80, 28);
+        place(flat, 872, 78, 32, 28);
+        place(add, 908, 78, 32, 28);
+        place(remove, 944, 78, 32, 28);
         for (int i = 0; i < maxLayers; ++i) place(chips[i], 456 + i * 32, 114, 30, 24);
         place(wave, 456, 146, 520, 156);
         place(velocity, 486, 340, 351, 26);
@@ -1577,7 +1565,7 @@ private:
     }
     juce::TextButton banks[4], tabs[3], fxTabs[5], chips[maxLayers],
                      gate { "Gate" }, reverse { "Reverse" };
-    ui::IconButton add { ui::IconButton::Add, "Agregar muestra" }, remove { ui::IconButton::Remove, "Quitar capa" };   // con nombre visible
+    ui::IconButton add { ui::IconButton::Add, "Agregar muestra" }, remove { ui::IconButton::Remove, "Quitar capa" };
     juce::ComboBox mode;
     juce::TooltipWindow tooltips { this, 600 };
     juce::Label padName;
