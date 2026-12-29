@@ -73,7 +73,7 @@ Después reescanea los plugins en tu DAW.
 - Efectos, en el orden en que procesan: EQ, Filter, Transient, Distortion, Compressor.
   Las gráficas se mueven con el audio del pad seleccionado.
 - **Ctrl+Z** deshace y **Ctrl+Y** (o Ctrl+Shift+Z) rehace. Si el DAW se queda con esas teclas,
-  usa las flechas de la barra superior.
+  usa Ajustes > Deshacer / Rehacer.
 
 ## Efectos, capas y exportar
 
@@ -92,7 +92,7 @@ Después reescanea los plugins en tu DAW.
 - Con varios efectos elegidos, un clic sobre uno de ellos los apaga o enciende a la vez.
 - **Tab** mientras renombras o eliges color pasa al pad siguiente (Shift + Tab, al anterior).
 - Varios pads pueden tener la **misma nota MIDI**: suenan juntos.
-- **Clic derecho en "Sample Drum"**: ver dos bancos, color del programa y número de compilación.
+- **Ajustes** (el engranaje, o clic en "Sample Drum"): skins, Midi, atajos, renombrar, dos bancos, deshacer y número de compilación.
 
 ## Choke y escucha de capas
 
@@ -116,6 +116,15 @@ Después reescanea los plugins en tu DAW.
 - Volumen, Paneo y Tono del pad, y Vol, Pan y Ton de cada muestra, avanzan de 1 en 1. Con **Shift**
   se ajustan los decimales. El paneo va de L10 a R10, con C en el centro.
 - En las muestras, **Ctrl + clic** restablece el valor.
+
+## Presets, mapeo y atajos
+
+- **Guardar** (arriba): guarda el kit completo en `Documentos/Sample Drum/Presets`. El nombre del preset sale arriba.
+- **Cargar**: usados recientemente, tus carpetas (empieza con "Artistas"), crear, agregar, quitar de la lista o eliminar carpetas y presets.
+- El preset recuerda dónde están las muestras, no las copia: si mueves o borras los archivos, no sonarán.
+- **Ajustes > Midi**: guardar tu mapeo (se usa en proyectos nuevos y al cargar presets), aplicarlo o restablecer el de fábrica.
+- **Ajustes > Atajos**: clic en una función y pulsa la tecla o combinación. La ventana del plugin debe tener el foco, y algunas teclas se las puede quedar el DAW.
+- **Renombrar automáticamente**: nombra los pads de A, B, C y D según su primera muestra (Kick, Snare, Hat Closed, Conga Lo...).
 
 ## Limitaciones de esta versión
 

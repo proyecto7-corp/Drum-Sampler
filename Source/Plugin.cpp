@@ -2,6 +2,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_gui_extra/juce_gui_extra.h>
+#include "Library.h"
 
 constexpr int numPads = 64, padsPerBank = 16, firstNote = 36, maxVoices = 128, maxLayers = 16, chunk = 512;
 constexpr float pi = juce::MathConstants<float>::pi;
@@ -290,6 +291,69 @@ public:
     {
         formats.registerBasicFormats();
         for (int i = 0; i < numPads; ++i) pads[i].note = firstNote + i;
+        applyMidiMap();   // las instancias nuevas usan el mapeo guardado
+    }
+
+    // --- Mapeo MIDI propio ---
+    bool saveMidiMap() const
+    {
+        std::vector<int> notes;
+        for (const auto& p : pads) notes.push_back(p.note.load());
+        return lib::saveMidiMap(notes);
+    }
+    bool applyMidiMap()
+    {
+        std::vector<int> notes((size_t) numPads);
+        if (! lib::loadMidiMap(notes)) return false;
+        for (int i = 0; i < numPads; ++i) pads[i].note = notes[(size_t) i];
+        changed.sendChangeMessage();
+        return true;
+    }
+    void resetMidiMap()
+    {
+        lib::forgetMidiMap();
+        for (int i = 0; i < numPads; ++i) pads[i].note = firstNote + i;
+        changed.sendChangeMessage();
+    }
+
+    // --- Presets: el kit completo en un archivo ---
+    juce::String presetName;
+    bool savePreset(const juce::File& file)
+    {
+        const auto before = presetName;
+        presetName = file.getFileNameWithoutExtension();
+        juce::MemoryBlock data;
+        getStateInformation(data);
+        file.getParentDirectory().createDirectory();
+        if (! file.replaceWithData(data.getData(), data.getSize())) { presetName = before; return false; }
+        lib::addRecent(file);
+        changed.sendChangeMessage();
+        return true;
+    }
+    int loadPreset(const juce::File& file)   // muestras que faltan, o -1 si no es un preset
+    {
+        juce::MemoryBlock data;
+        if (! file.loadFileAsData(data)) return -1;
+        auto xml = getXmlFromBinary(data.getData(), (int) data.getSize());
+        if (xml == nullptr || ! xml->hasTagName("PadForge")) return -1;
+        int missing = 0;
+        for (auto* e : xml->getChildIterator())
+            for (auto* l : e->getChildWithTagNameIterator("layer"))
+                if (! (juce::File::isAbsolutePath(l->getStringAttribute("file")) && juce::File(l->getStringAttribute("file")).existsAsFile())) ++missing;
+        commit();
+        applyState(data.getData(), (int) data.getSize());
+        presetName = file.getFileNameWithoutExtension();
+        applyMidiMap();
+        commit();
+        lib::addRecent(file);
+        changed.sendChangeMessage();
+        return missing;
+    }
+    void autoRename()   // nombre corto segun la primera muestra de cada pad
+    {
+        for (auto& p : pads)
+            if (p.numLayers > 0) p.name = lib::shortName(juce::File(p.layers[0].path).getFileNameWithoutExtension());
+        changed.sendChangeMessage();
     }
 
     Pad pads[numPads];
@@ -508,6 +572,7 @@ public:
         auto xml = getXmlFromBinary(data, size);
         if (xml == nullptr || ! xml->hasTagName("PadForge")) return;
         master = (float) juce::jlimit(-48.0, 12.0, xml->getDoubleAttribute("master"));
+        presetName = xml->getStringAttribute("preset");
         for (int i = 0; i < numPads; ++i) { clearPad(i); pads[i].note = firstNote + i; pads[i].colour = 0; pads[i].name.clear(); }
         for (auto* e : xml->getChildIterator())
         {
@@ -586,6 +651,7 @@ private:
     {
         juce::XmlElement xml("PadForge");
         xml.setAttribute("master", (double) master.load());
+        xml.setAttribute("preset", presetName);
         for (int i = 0; i < numPads; ++i)
         {
             auto* e = xml.createNewChildElement("pad");
