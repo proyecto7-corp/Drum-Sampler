@@ -120,7 +120,8 @@ Después reescanea los plugins en tu DAW.
 ## Presets, colores, mapeo y atajos
 
 - **Guardar** (icono de disquete): nombre, carpeta (o una nueva) y cuál es el preset **Default**, el que se abre en cada instancia nueva. "Solo Default" lo cambia sin guardar.
-- **Cargar** (icono de carpeta): presets usados, "Recientes" para quitarlos de la lista, tus carpetas y la carpeta de presets en el explorador.
+- **Cargar** (icono de carpeta): el Default y los presets sueltos, tus carpetas, "Recientes" (la X quita de la lista) y la carpeta de presets.
+- **Doble clic en el nombre del preset** lo renombra (también el archivo). Clic derecho: abrir ubicación.
 - El preset recuerda dónde están las muestras, no las copia: si mueves o borras los archivos, no sonarán.
 - **Teclas 1 a 9** pintan los pads elegidos (también con el teclado numérico); **0** quita el color.
 - En "Cambiar color" están los mismos nueve colores; **+** agrega el actual y clic derecho elimina los agregados.
@@ -129,6 +130,12 @@ Después reescanea los plugins en tu DAW.
 - **Ajustes > Atajos**: colores, Pad 1 a 16 y las demás funciones. "Tocar muestra 1 a 16" no tiene tecla de fábrica.
 - **Juntar bancos** muestra A+B o C+D a la vez. **Ocultar edición** deja solo los pads y sus perillas. Ambas están en Ajustes y en Atajos.
 - **Renombrar**: nombra los pads de A, B, C y D según su primera muestra.
+
+## Copiar archivos originales
+
+Copia las muestras que usan los pads a `<tu proyecto>/Sample Drum`. La primera vez eliges la carpeta del proyecto (el plugin no puede saberla por sí solo). Desde entonces, cada vez que el DAW guarda el proyecto, o con **Ctrl+S**, se copian las nuevas. Si haces "Guardar como" en otra carpeta, vuelve a elegirla en Ajustes.
+
+En la ventana de color, marca **Mantener** para que no se cierre al elegir. Con la ventana de color o el nombre abiertos, **Tab + flechas** cambia de pad.
 
 ## Limitaciones de esta versión
 

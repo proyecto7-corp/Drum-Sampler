@@ -10,13 +10,13 @@ namespace ui
 // Colores del programa. Se eligen en Ajustes > Skins.
 struct Skin { const char* name; juce::uint32 bg, card, well, line, text, dim, accent, point, pads[4]; };
 static const Skin skins[] = {
-    { "Original", 0xff000000, 0xff0f1314, 0xff070a0b, 0xff223033, 0xffe9fbf7, 0xff7f9d98, 0xff35d6c3, 0xffc8fff5,
+    { "Original", 0xff121212, 0xff1b1b1c, 0xff141415, 0xff2f2f32, 0xffececee, 0xff8f8f95, 0xff35d6c3, 0xffd8d8dc,
       { 0xff35d6c3, 0xff4fc3ea, 0xff6fe3a5, 0xffa9e9df } },
     { "Azul noche", 0xff0f1222, 0xff1a1f35, 0xff12162a, 0xff2c3354, 0xffe8ebff, 0xff8a91b8, 0xff35d6c3, 0xffffe45e,
       { 0xff35d6c3, 0xff8b7bff, 0xffff6fa5, 0xff6fd06a } },
     { "Negro oro", 0xff070706, 0xff161513, 0xff0e0d0c, 0xff33302a, 0xfff4efe2, 0xff9b9485, 0xffd9b45b, 0xfff4efe2,
       { 0xff35d6c3, 0xff8b7bff, 0xffff6fa5, 0xff6fd06a } },
-    { "Blanco", 0xffe6e8ee, 0xffffffff, 0xfff2f3f7, 0xffd0d4df, 0xff1e2230, 0xff6b7185, 0xff0b7f8c, 0xffc07800,
+    { "Blanco", 0xffcfd1d6, 0xffe3e4e8, 0xffd8dadf, 0xffbdc0c8, 0xff23262f, 0xff5d6270, 0xff0b7f8c, 0xffc07800,
       { 0xff35d6c3, 0xff8b7bff, 0xffff6fa5, 0xff6fd06a } },
     { "Grafito", 0xff17181b, 0xff26282d, 0xff1c1e22, 0xff44474f, 0xfff5efe7, 0xffaaa299, 0xffff9f45, 0xffffd9a8,
       { 0xffff9f45, 0xffffc65c, 0xffff7f66, 0xffe6b98a } },
@@ -76,6 +76,9 @@ struct Look : public juce::LookAndFeel_V4
         setColour(juce::TooltipWindow::textColourId, text);
         setColour(juce::TextEditor::textColourId, text);
         setColour(juce::CaretComponent::caretColourId, text);
+        setColour(juce::ToggleButton::textColourId, text);
+        setColour(juce::ToggleButton::tickColourId, accent);
+        setColour(juce::ToggleButton::tickDisabledColourId, dim);
         setColour(juce::ScrollBar::thumbColourId, accent.withAlpha(0.7f));
         setColour(juce::AlertWindow::backgroundColourId, card);
         setColour(juce::AlertWindow::textColourId, text);
@@ -181,7 +184,7 @@ struct Knob : public juce::Component
         juce::StringArray names;
         if (id == FiltType) names = { "Off", "Paso bajo", "Paso alto", "Banda" };
         if (id == DistType) names = { "Off", "Suave", "Dura", "Fold" };
-        if (id == Choke) names = { "Off", "Grupo 1", "Grupo 2", "Grupo 3", "Grupo 4", "Grupo 5", "Grupo 6", "Grupo 7", "Grupo 8", "Self" };
+        if (id == Choke) names = { "Off", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "Self" };
         if (id == Volume || id == Pitch) slider.coarse = 1.0;
         if (id == Pan) slider.coarse = 0.1;   // L10 ... C ... R10
         slider.textFromValueFunction = [names, id, step = s.step](double v)
@@ -1045,6 +1048,11 @@ struct ColourPicker : public juce::Component, private juce::ChangeListener
         selector.setCurrentColour(initial, juce::dontSendNotification);
         selector.addChangeListener(this);
         addAndMakeVisible(selector);
+        keep.setToggleState(kept(), juce::dontSendNotification);
+        keep.setWantsKeyboardFocus(false);
+        keep.setTooltip("Marcado: la ventana no se cierra al elegir un color");
+        keep.onClick = [this] { lib::writeLines("mantener.txt", juce::StringArray(keep.getToggleState() ? "1" : "0")); };
+        addAndMakeVisible(keep);
         build();
     }
     ~ColourPicker() override { selector.removeChangeListener(this); }
@@ -1064,13 +1072,14 @@ struct ColourPicker : public juce::Component, private juce::ChangeListener
         plus->onClick = [this] { addColour(); };
         addAndMakeVisible(plus);
         const int rows = (swatches.size() + perRow - 1) / perRow;
-        selector.setBounds(0, 0, width, 260);
+        keep.setBounds(width - 100, 2, 98, 24);
+        selector.setBounds(0, head, width, 260);
         for (int i = 0; i < swatches.size(); ++i)
         {
             swatches[i]->setWantsKeyboardFocus(false);
-            swatches[i]->setBounds(4 + (i % perRow) * 32, 264 + (i / perRow) * 32, 32, 32);
+            swatches[i]->setBounds(4 + (i % perRow) * 32, head + 264 + (i / perRow) * 32, 32, 32);
         }
-        setSize(width, 268 + rows * 32);
+        setSize(width, head + 268 + rows * 32);
     }
     Swatch* push(juce::uint32 c, const juce::String& tip)
     {
@@ -1080,6 +1089,7 @@ struct ColourPicker : public juce::Component, private juce::ChangeListener
         {
             if (c != 0) selector.setCurrentColour(juce::Colour(c), juce::dontSendNotification);
             apply(juce::Colour(c));
+            if (! kept() && done) done();
         };
         addAndMakeVisible(s);
         return s;
@@ -1103,10 +1113,50 @@ struct ColourPicker : public juce::Component, private juce::ChangeListener
         const juce::Component::SafePointer<ColourPicker> safe(this);
         juce::MessageManager::callAsync([safe] { if (safe != nullptr) safe->build(); });
     }
-    static constexpr int width = 264, perRow = 8;
+    static bool kept() { const auto l = lib::readLines("mantener.txt"); return ! l.isEmpty() && l[0] == "1"; }
+    void paint(juce::Graphics& g) override
+    {
+        g.setColour(ui::text);
+        g.setFont(font(14.0f, true));
+        g.drawText("Color", 8, 2, 100, 24, juce::Justification::centredLeft);
+    }
+    static constexpr int width = 264, perRow = 8, head = 28;
+    std::function<void()> done;
+    juce::ToggleButton keep { "Mantener" };
     std::function<void(juce::Colour)> apply;
     juce::ColourSelector selector { juce::ColourSelector::showColourspace | juce::ColourSelector::showSliders };
     juce::OwnedArray<Swatch> swatches;
+};
+
+// Un preset reciente: clic en el nombre lo carga, la X lo quita de la lista
+struct RecentRow : public juce::PopupMenu::CustomComponent
+{
+    RecentRow(juce::String n, std::function<void()> l, std::function<void()> r)
+        : juce::PopupMenu::CustomComponent(false), name(std::move(n)), load(std::move(l)), remove(std::move(r)) {}
+    void getIdealSize(int& w, int& h) override
+    {
+        w = juce::jlimit(160, 320, juce::GlyphArrangement::getStringWidthInt(font(15.0f), name) + 60);
+        h = 26;
+    }
+    void paint(juce::Graphics& g) override
+    {
+        if (isItemHighlighted()) { g.setColour(ui::line); g.fillRect(getLocalBounds()); }
+        g.setColour(ui::text);
+        g.setFont(font(15.0f));
+        g.drawText(name, 12, 0, getWidth() - 44, getHeight(), juce::Justification::centredLeft);
+        const float cx = (float) getWidth() - 16.0f, cy = (float) getHeight() * 0.5f;
+        g.setColour(ui::dim);
+        g.drawLine(cx - 4, cy - 4, cx + 4, cy + 4, 1.6f);
+        g.drawLine(cx - 4, cy + 4, cx + 4, cy - 4, 1.6f);
+    }
+    void mouseUp(const juce::MouseEvent& e) override
+    {
+        const auto action = e.x > getWidth() - 30 ? remove : load;
+        triggerMenuItem();
+        action();
+    }
+    juce::String name;
+    std::function<void()> load, remove;
 };
 
 // Fila de skins dentro del menu de ajustes: un circulo por skin
@@ -1116,7 +1166,7 @@ struct SkinRow : public juce::PopupMenu::CustomComponent
     void getIdealSize(int& w, int& h) override { w = 16 + numSkins * 34; h = 66; }
     static juce::uint32 face(int i)
     {
-        static const juce::uint32 c[numSkins] = { 0xff000000, 0xff2b376b, 0xffd9b45b, 0xffffffff, 0xff565b64, 0xff146783, 0xff66862d };
+        static const juce::uint32 c[numSkins] = { 0xff121212, 0xff2b376b, 0xffd9b45b, 0xffe3e4e8, 0xff565b64, 0xff146783, 0xff66862d };
         return c[i];
     }
     juce::Rectangle<float> circle(int i) const { return { 10.0f + (float) i * 34.0f, 28.0f, 30.0f, 30.0f }; }
@@ -1154,19 +1204,36 @@ struct SkinRow : public juce::PopupMenu::CustomComponent
 
 struct ShortcutPanel : public juce::Component
 {
-    ShortcutPanel(lib::Shortcuts& s, std::function<void()> rename, std::function<void()> close) : shortcuts(s), onClose(close)
+    struct Group { const char* title; std::vector<int> ids; };
+    static std::vector<Group> groups()
     {
-        autoName.onClick = [this, rename] { rename(); autoName.setButtonText("Listo: pads renombrados"); };
-        std::vector<int> order;   // colores, pads, muestras 1-16, nombres y el resto
-        const auto range = [&order](int first, int count) { for (int k = 0; k < count; ++k) order.push_back(first + k); };
-        range(lib::actColor1, 10); range(lib::actPad1, 16); range(lib::actLayer1, 9); range(lib::actLayer10, 7);
-        order.push_back(lib::actName); order.push_back(lib::actRename);
-        order.push_back(lib::actCompact);
-        for (int i = lib::actClear; i < lib::actColor1; ++i) if (i != lib::actName && i != lib::actRename) order.push_back(i);
-        for (int i = 0; i < lib::numActions; ++i) rows[i] = (int) (std::find(order.begin(), order.end(), i) - order.begin());
+        const auto run = [](int first, int count) { std::vector<int> v; for (int k = 0; k < count; ++k) v.push_back(first + k); return v; };
+        auto colours = run(lib::actColor1, 10);
+        colours.insert(colours.begin(), lib::actColour);
+        auto samples = run(lib::actLayer1, 9);
+        for (int k : run(lib::actLayer10, 7)) samples.push_back(k);
+        return {
+            { "Programa", { lib::actSave, lib::actLoad, lib::actCollect, lib::actUndo, lib::actRedo } },
+            { "Ventana y bancos", { lib::actBankA, lib::actBankB, lib::actBankC, lib::actBankD, lib::actDual, lib::actCompact } },
+            { "Pads", { lib::actPlay, lib::actPrevPad, lib::actNextPad, lib::actName, lib::actRename, lib::actLearn, lib::actClear } },
+            { "Color", colours },
+            { "Choke", run(lib::actChoke0, 12) },
+            { "Forma, Efectos y Humanizar", { lib::actForma, lib::actEfectos, lib::actHumanizar, lib::actOnForma, lib::actOnFx,
+                                              lib::actOnHum, lib::actReverse, lib::actGate, lib::actCurve } },
+            { "Muestra elegida", { lib::actMono, lib::actInvert, lib::actSplit, lib::actAdd, lib::actRemove } },
+            { "Tocar pads", run(lib::actPad1, 16) },
+            { "Tocar muestras", samples } };
+    }
+    static juce::String pretty(const juce::KeyPress& k)
+    {
+        return k.getTextDescription().replace("ctrl + ", "Ctrl+").replace("command + ", "Cmd+").replace("shift + ", "Shift+")
+                .replace("alt + ", "Alt+").replace("spacebar", "Espacio").replace("delete", "Supr");
+    }
+    ShortcutPanel(lib::Shortcuts& s, std::function<void()> close) : shortcuts(s), onClose(close)
+    {
         restore.onClick = [this] { shortcuts.reset(); shortcuts.save(); listening = -1; refresh(); };
         done.onClick = close;
-        for (auto* b : { &autoName, &restore, &done }) { b->setWantsKeyboardFocus(false); addAndMakeVisible(b); }
+        for (auto* b : { &restore, &done }) { b->setWantsKeyboardFocus(false); addAndMakeVisible(b); }
         for (int i = 0; i < lib::numActions; ++i)
         {
             auto* name = names.add(new juce::Label({}, juce::String::fromUTF8(lib::actions[i].label)));
@@ -1175,12 +1242,21 @@ struct ShortcutPanel : public juce::Component
             key->onClick = [this, i] { listening = listening == i ? -1 : i; refresh(); };
             auto* clear = clears.add(new juce::TextButton(juce::String::fromUTF8("\xc3\x97")));
             clear->setTooltip("Quitar atajo");
+            clear->setColour(juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
+            clear->setColour(juce::ComboBox::outlineColourId, juce::Colours::transparentBlack);
             clear->onClick = [this, i] { shortcuts.keys[i] = {}; shortcuts.save(); listening = -1; refresh(); };
             for (juce::Component* c : { (juce::Component*) name, (juce::Component*) key, (juce::Component*) clear })
             {
                 c->setWantsKeyboardFocus(false);
                 list.addAndMakeVisible(c);
             }
+        }
+        for (const auto& group : groups())
+        {
+            auto* title = titles.add(new juce::Label({}, group.title));
+            title->setFont(ui::font(14.0f, true));
+            title->setColour(juce::Label::textColourId, ui::accent);
+            list.addAndMakeVisible(title);
         }
         view.setViewedComponent(&list, false);
         view.setScrollBarsShown(true, false);
@@ -1205,11 +1281,14 @@ struct ShortcutPanel : public juce::Component
     {
         for (int i = 0; i < lib::numActions; ++i)
         {
-            keys[i]->setButtonText(i == listening ? juce::String("Pulsa las teclas...") : shortcuts.text(i));
+            const bool set = shortcuts.keys[i].isValid();
+            keys[i]->setButtonText(i == listening ? juce::String("Pulsa...") : set ? pretty(shortcuts.keys[i]) : juce::String("Sin tecla  +"));
+            keys[i]->setColour(juce::TextButton::textColourOffId, set ? ui::text : ui::dim);
             keys[i]->setToggleState(i == listening, juce::dontSendNotification);
+            clears[i]->setVisible(set && i != listening);
         }
     }
-    juce::Rectangle<int> box() const { return getLocalBounds().withSizeKeepingCentre(juce::jmin(500, getWidth() - 16), 660); }
+    juce::Rectangle<int> box() const { return getLocalBounds().withSizeKeepingCentre(juce::jmin(460, getWidth() - 16), juce::jmin(700, getHeight() - 24)); }
     void paint(juce::Graphics& g) override
     {
         g.fillAll(juce::Colours::black.withAlpha(0.65f));
@@ -1217,43 +1296,47 @@ struct ShortcutPanel : public juce::Component
         g.fillRoundedRectangle(box().toFloat(), 10.0f);
         g.setColour(ui::accent);
         g.drawRoundedRectangle(box().toFloat(), 10.0f, 1.5f);
+        g.setColour(ui::text);
         g.setFont(ui::font(18.0f, true));
-        g.drawText("Atajos", box().removeFromTop(46), juce::Justification::centred);
+        g.drawText("Atajos", box().reduced(18, 0).removeFromTop(44), juce::Justification::centredLeft);
         g.setFont(ui::font(12.0f));
         g.setColour(ui::dim);
-        g.drawText("Clic en un atajo y pulsa la tecla o combinacion. Esc cancela.", box().withTrimmedTop(38).removeFromTop(22),
-                   juce::Justification::centred);
+        g.drawText("Clic y pulsa las teclas. Esc cancela.", box().reduced(18, 0).removeFromTop(44), juce::Justification::centredRight);
     }
     void resized() override
     {
         auto r = box().reduced(14);
-        r.removeFromTop(50);
-        autoName.setBounds(r.removeFromTop(32));
-        r.removeFromTop(8);
+        r.removeFromTop(34);
         auto bottom = r.removeFromBottom(32);
         restore.setBounds(bottom.removeFromLeft((bottom.getWidth() - 12) / 2));
         done.setBounds(bottom.withTrimmedLeft(12));
-        r.removeFromBottom(8);
+        r.removeFromBottom(10);
         view.setBounds(r);
-        const int w = r.getWidth() - view.getScrollBarThickness() - 2;
-        list.setSize(w, lib::numActions * 30);
-        for (int i = 0; i < names.size(); ++i)
+        const int w = r.getWidth() - view.getScrollBarThickness() - 4;
+        int y = 0, index = 0;
+        for (const auto& group : groups())
         {
-            const int y = rows[i] * 30, keyWidth = juce::jmin(160, w / 2 - 36);
-            clears[i]->setBounds(w - 30, y, 28, 26);
-            keys[i]->setBounds(w - 36 - keyWidth, y, keyWidth, 26);
-            names[i]->setBounds(4, y, keys[i]->getX() - 10, 26);
+            titles[index++]->setBounds(0, y, w, 28);
+            y += 30;
+            for (int i : group.ids)
+            {
+                names[i]->setBounds(0, y, w - 122, 22);
+                keys[i]->setBounds(w - 118, y, 118, 22);
+                clears[i]->setBounds(w - 24, y + 1, 22, 20);
+                y += 26;
+            }
+            y += 6;
         }
+        list.setSize(w, y);
     }
-    int rows[lib::numActions] {};
     lib::Shortcuts& shortcuts;
     std::function<void()> onClose;
     int listening = -1;
     juce::Component list;
     juce::Viewport view;
-    juce::OwnedArray<juce::Label> names;
+    juce::OwnedArray<juce::Label> names, titles;
     juce::OwnedArray<juce::TextButton> keys, clears;
-    juce::TextButton autoName { "Renombrar" }, restore { "Atajos de fabrica" }, done { "Cerrar" };
+    juce::TextButton restore { "Atajos de fabrica" }, done { "Cerrar" };
 };
 
 class Editor : public juce::AudioProcessorEditor,
@@ -1382,29 +1465,18 @@ public:
                 });
             m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(output));
         };
-        padName.onEditorShow = [this] { if (auto* editor = padName.getCurrentTextEditor()) editor->addKeyListener(&nameTab); };
-        nameTab.onTab = [this](bool back)
+        padName.onEditorShow = [this] { if (auto* editor = padName.getCurrentTextEditor()) editor->addKeyListener(&nameNav); };
+        nameNav.on = pickerNav.on = [this](const juce::KeyPress& k) { return navKey(k); };
+        presetLabel.setEditable(false, true, false);
+        presetLabel.setFont(ui::font(15.0f, true));
+        presetLabel.setJustificationType(juce::Justification::centred);
+        presetLabel.setMinimumHorizontalScale(1.0f);
+        presetLabel.setTooltip("Doble clic: cambiar el nombre. Clic derecho: abrir ubicacion");
+        presetLabel.onEditorShow = [this]
         {
-            const juce::Component::SafePointer<Editor> safe(this);
-            juce::MessageManager::callAsync([safe, back]
-            {
-                if (safe == nullptr) return;
-                safe->padName.hideEditor(false);   // guarda el nombre
-                safe->stepPad(back);
-                safe->padName.showEditor();
-            });
+            if (auto* editor = presetLabel.getCurrentTextEditor()) { editor->setText(proc.presetName, false); editor->selectAll(); }
         };
-        pickerTab.onTab = [this](bool back)
-        {
-            const juce::Component::SafePointer<Editor> safe(this);
-            juce::MessageManager::callAsync([safe, back]
-            {
-                if (safe == nullptr) return;
-                if (safe->pickerBox != nullptr) safe->pickerBox->dismiss();
-                safe->stepPad(back);
-                safe->openPicker();
-            });
-        };
+        presetLabel.onTextChange = [this] { renameCurrent(presetLabel.getText()); };
         padName.setEditable(true, true);
         padName.setFont(ui::font(15.0f, true));
         padName.setJustificationType(juce::Justification::centred);
@@ -1479,14 +1551,14 @@ public:
         velocity.addMouseListener(this, false);
         remove.onClick = [this] { removeLayers(layerMask()); };
         for (auto* c : std::initializer_list<juce::Component*> { &wave, &graph, &gate, &reverse, &mode, &add, &remove,
-                                                                &layerVol, &layerPan, &layerPitch, &master,
+                                                                &layerVol, &layerPan, &layerPitch, &master, &presetLabel,
                                                                 &colourButton, &noteButton, &output, &learn, &padName, &savePresetButton, &loadPresetButton, &mono, &invert, &flat, &velocity, &split })
             addAndMakeVisible(c);
         wave.onEdit = [this] { mirror(); wave.repaint(); graph.repaint(); };
 
         master.setSliderStyle(juce::Slider::LinearHorizontal);
         master.rightText = true;
-        master.setTextBoxStyle(juce::Slider::TextBoxRight, false, 72, 22);
+        master.setTextBoxStyle(juce::Slider::TextBoxRight, false, 52, 22);
         for (auto* s : { &layerVol, &layerPan, &layerPitch })
         {
             s->setSliderStyle(juce::Slider::LinearHorizontal);
@@ -1521,7 +1593,6 @@ public:
         };
         master.setRange(-48, 12, 0.1);
         master.setNumDecimalPlacesToDisplay(1);
-        master.setTextValueSuffix(" dB");
         master.onValueChange = [this] { proc.master = (float) master.getValue(); };
 
         proc.changed.addChangeListener(this);
@@ -1550,8 +1621,11 @@ public:
     bool keyPressed(const juce::KeyPress& key) override
     {
         if (shortcutPanel != nullptr) return shortcutPanel->handle(key);
+        if (navKey(key)) return true;
         const int a = shortcuts.find(key);
         if (a < 0) return false;
+        // Ctrl+S: copia las muestras y deja pasar la tecla para que el DAW guarde
+        if (a == lib::actCollect && lib::sameKey(key, lib::defaultKey(a))) { collectNow(false); return false; }
         if (a < 9) heldCode[a] = key.getKeyCode();
         if (a >= lib::actLayer10 && a < lib::actLayer10 + 7) heldCode[9 + a - lib::actLayer10] = key.getKeyCode();
         if (a >= lib::actPad1 && a < lib::actPad1 + 16) heldPadCode[a - lib::actPad1] = key.getKeyCode();
@@ -1565,6 +1639,7 @@ public:
         if (a >= lib::actColor1 && a <= lib::actNoColour)
         {
             applyColour(a == lib::actNoColour ? 0u : lib::padColours[a - lib::actColor1], targets());
+            if (pickerBox != nullptr && ! ui::ColourPicker::kept()) closePicker();
             return true;
         }
         if (a >= lib::actPad1 && a < lib::actPad1 + 16)
@@ -1576,8 +1651,23 @@ public:
             proc.uiTriggers.fetch_or(bit(selected));
             return true;
         }
+        if (a >= lib::actChoke0 && a <= lib::actChokeSelf)
+        {
+            proc.commit();
+            const auto mask = targets();
+            for (int k = 0; k < numPads; ++k) if ((mask & bit(k)) != 0) proc.pads[k].v[Choke] = (float) (a - lib::actChoke0);
+            sync();
+            proc.commit();
+            refresh();
+            return true;
+        }
         switch (a)
         {
+            case lib::actOnForma: toggle(FormaOn); break;
+            case lib::actOnFx: toggle(FxAllOn); break;
+            case lib::actOnHum: toggle(HumOn); break;
+            case lib::actSplit: press(split); break;
+            case lib::actCollect: collectNow(true); break;
             case lib::actClear: clearTargets(); break;
             case lib::actUndo: undo(false); break;
             case lib::actRedo: undo(true); break;
@@ -1592,7 +1682,7 @@ public:
             case lib::actDual: showDual(! dual); break;
             case lib::actCompact: showCompact(! compact); break;
             case lib::actName: padName.showEditor(); break;
-            case lib::actColour: press(colourButton); break;
+            case lib::actColour: if (pickerBox != nullptr) closePicker(); else press(colourButton); break;
             case lib::actLearn: press(learn); break;
             case lib::actReverse: toggle(Reverse); break;
             case lib::actGate: toggle(Gate); break;
@@ -1628,7 +1718,8 @@ public:
         }
         else if (crossed != 0 && (onChip < 0 || (crossed & (1u << onChip)) == 0)) { crossed = 0; refresh(); }
         // toma el teclado para que funcione Ctrl+Z, salvo al escribir
-        if (! padName.isBeingEdited() && dynamic_cast<juce::TextEditor*>(e.eventComponent) == nullptr) grabKeyboardFocus();
+        if (rightPress && e.eventComponent == &presetLabel) presetMenu();
+        if (! padName.isBeingEdited() && ! presetLabel.isBeingEdited() && dynamic_cast<juce::TextEditor*>(e.eventComponent) == nullptr) grabKeyboardFocus();
     }
     void mouseDoubleClick(const juce::MouseEvent& e) override
     {
@@ -1639,6 +1730,7 @@ public:
     void showTab(int index) { tab = index; refresh(); }
     void showEffect(int index) { effect = index; refresh(); }
    #ifdef SD_TEST
+    friend int ::main();
     void testToggle(int pad) { toggleSelection(pad); }
     void testRange(int pad) { selectRange(pad, false); }
     void testDigit(int i) { heldDigits = 0; playDigit(i); }
@@ -1677,12 +1769,6 @@ public:
         g.setColour(ui::dim);
         g.setFont(ui::font(12.0f));
         g.drawText("MASTER", master.getX() - 62, master.getY() - 10, 56, 48, juce::Justification::centredRight);
-        g.setFont(ui::font(15.0f, true));
-        g.setColour(ui::accent);
-        g.drawFittedText((proc.presetName.isNotEmpty() ? proc.presetName : juce::String("Default")).toUpperCase(),
-                         compact ? juce::Rectangle<int>(24, 56, savePresetButton.getX() - 28, 36) : juce::Rectangle<int>(440 + x, 14, 212, 40),
-                         juce::Justification::centred, 2, 1.0f);
-
         ui::panel(g, { 12, 500 + top(), 420 + x, 228 });
         g.addTransform(juce::AffineTransform::translation((float) x, 0.0f));   // columna derecha
         ui::panel(g, { 444, 68, 544, 310 });
@@ -1714,16 +1800,18 @@ public:
         for (int i = 0; i < 4; ++i) place(banks[i], 276 + i * 40 - (compact ? 20 : 0), 20, 36, 28);   // oculto: mismo margen que el titulo
         if (compact)   // segunda fila: preset, guardar, cargar y master
         {
-            master.setBounds(getWidth() - 27 - 150, 58, 150, 28);
-            loadPresetButton.setBounds(master.getX() - 96, 58, 32, 28);
-            savePresetButton.setBounds(master.getX() - 132, 58, 32, 28);
+            master.setBounds(getWidth() - 27 - 130, 58, 130, 28);
+            loadPresetButton.setBounds(master.getX() - 92, 58, 32, 28);
+            savePresetButton.setBounds(master.getX() - 128, 58, 32, 28);
         }
         else
         {
-            place(savePresetButton, 660, 20, 32, 28);
-            place(loadPresetButton, 696, 20, 32, 28);
-            place(master, 803, 20, 170, 28);   // el valor termina a la misma distancia del borde que "Sample"
+            place(savePresetButton, 701, 20, 32, 28);
+            place(loadPresetButton, 737, 20, 32, 28);
+            place(master, 833, 20, 140, 28);   // el valor termina a la misma distancia del borde que "Sample"
         }
+        if (compact) presetLabel.setBounds(24, 56, savePresetButton.getX() - 28, 36);
+        else presetLabel.setBounds(440 + x, 14, 253, 40);
         if (shortcutPanel != nullptr) shortcutPanel->setBounds(getLocalBounds());
         for (int i = 0; i < numCells; ++i)   // pad 1 abajo a la izquierda, estilo MPC
             grid[i].setBounds(9 + (i / padsPerBank) * 428 + (i % 4) * 107, 65 + top() + (3 - (i % padsPerBank) / 4) * 107, 105, 105);
@@ -1878,8 +1966,54 @@ private:
         bank = next / padsPerBank;
         select(next);
     }
+    // TAB + flechas, mientras se escribe el nombre o se elige el color
+    bool navKey(const juce::KeyPress& k)
+    {
+        const bool picking = pickerBox != nullptr;
+        if (! padName.isBeingEdited() && ! picking) return false;
+        const int code = k.getKeyCode();
+        if (code == juce::KeyPress::tabKey)
+        {
+            if (! tabDown) { tabDown = true; tabUsed = false; tabBack = k.getModifiers().isShiftDown(); }
+            return true;
+        }
+        const int move = code == juce::KeyPress::leftKey ? -1 : code == juce::KeyPress::rightKey ? 1
+                       : code == juce::KeyPress::upKey ? 4 : code == juce::KeyPress::downKey ? -4 : 0;
+        if (tabDown && move != 0) { tabUsed = true; goToPad(neighbour(move)); return true; }
+        if (picking && shortcuts.find(k) == lib::actColour) { closePicker(); return true; }
+        return false;
+    }
+    int neighbour(int move) const   // como se ven en pantalla; con dos bancos pasa de uno al otro
+    {
+        const int column = selected % 4, pair = (selected / padsPerBank) % 2;
+        if (move == 1) return column < 3 ? selected + 1 : dual && pair == 0 ? selected + 13 : selected;
+        if (move == -1) return column > 0 ? selected - 1 : dual && pair == 1 ? selected - 13 : selected;
+        const int next = selected + move;
+        return next >= 0 && next < numPads ? next : selected;
+    }
+    void goToPad(int pad)
+    {
+        const juce::Component::SafePointer<Editor> safe(this);
+        juce::MessageManager::callAsync([safe, pad]
+        {
+            if (safe == nullptr) return;
+            const bool naming = safe->padName.isBeingEdited(), picking = safe->pickerBox != nullptr;
+            if (naming) safe->padName.hideEditor(false);   // guarda el nombre
+            if (picking) safe->closePicker();
+            safe->bank = pad / padsPerBank;
+            safe->select(pad);
+            if (naming) safe->padName.showEditor();
+            if (picking) safe->openPicker();
+        });
+    }
+    void closePicker()
+    {
+        if (pickerBox != nullptr) pickerBox->dismiss();
+        pickerBox = nullptr;
+    }
     void openPicker()
     {
+        closePicker();
         const juce::Component::SafePointer<Editor> safe(this);
         const auto mask = targets();
         auto picker = std::make_unique<ui::ColourPicker>(ui::padColour(proc, selected),
@@ -1890,11 +2024,12 @@ private:
                 safe->refresh();
             });
         auto* content = picker.get();
+        content->done = [safe] { if (safe != nullptr) safe->closePicker(); };
         auto& box = juce::CallOutBox::launchAsynchronously(std::move(picker), colourButton.getBounds(), this);
         pickerBox = &box;
-        box.addKeyListener(&pickerTab);
+        box.addKeyListener(&pickerNav);
         content->setWantsKeyboardFocus(true);
-        content->addKeyListener(&pickerTab);
+        content->addKeyListener(&pickerNav);
     }
     juce::PopupMenu noteMenu()
     {
@@ -2003,6 +2138,9 @@ private:
         padName.setColour(juce::Label::backgroundColourId, ui::well);
         padName.setColour(juce::Label::textColourId, ui::text);
         padName.setColour(juce::Label::textWhenEditingColourId, ui::text);
+        presetLabel.setColour(juce::Label::textColourId, ui::accent);
+        presetLabel.setColour(juce::Label::textWhenEditingColourId, ui::text);
+        presetLabel.setColour(juce::Label::backgroundWhenEditingColourId, ui::well);
         sendLookAndFeelChange();
         repaint();
     }
@@ -2059,8 +2197,10 @@ private:
             if (safe != nullptr) { safe->proc.commit(); safe->proc.applyMidiMap(); safe->proc.commit(); safe->refresh(); }
         });
         m.addSubMenu("Midi", midiMenu);
-        m.addItem("Atajos...", [safe] { if (safe != nullptr) safe->openShortcuts(); });
+        m.addItem("Atajos", [safe] { if (safe != nullptr) safe->openShortcuts(); });
         m.addItem("Renombrar", [safe] { if (safe != nullptr) safe->autoRename(); });
+        m.addItem("Copiar archivos originales", [safe] { if (safe != nullptr) safe->collectNow(true); });
+        m.addItem("Elegir carpeta del proyecto", [safe] { if (safe != nullptr) safe->chooseProject(); });
         m.addSeparator();
         m.addItem("Juntar bancos", true, dual, [safe] { if (safe != nullptr) safe->showDual(! safe->dual); });
         m.addItem(juce::String::fromUTF8("Ocultar edici\xc3\xb3n"), true, compact, [safe] { if (safe != nullptr) safe->showCompact(! safe->compact); });
@@ -2092,7 +2232,7 @@ private:
     void openShortcuts()
     {
         const juce::Component::SafePointer<Editor> safe(this);
-        shortcutPanel = std::make_unique<ShortcutPanel>(shortcuts, [safe] { if (safe != nullptr) safe->autoRename(); }, [safe]
+        shortcutPanel = std::make_unique<ShortcutPanel>(shortcuts, [safe]
         {
             juce::MessageManager::callAsync([safe] { if (safe != nullptr) { safe->shortcutPanel.reset(); safe->grabKeyboardFocus(); } });
         });
@@ -2121,6 +2261,55 @@ private:
     }
     void tell(const juce::String& message) { ask(message, "OK", false, {}, false); }
 
+    // --- Copiar las muestras a la carpeta del proyecto ---
+    void collectNow(bool announce)
+    {
+        if (! proc.projectDir.isDirectory()) { chooseProject(); return; }
+        const int n = proc.collectSamples();
+        refresh();
+        if (n < 0) tell("No se pudieron copiar todas las muestras a la carpeta del proyecto.");
+        else if (announce) tell(juce::String(n) + " archivos copiados en la carpeta \"Sample Drum\" del proyecto.");
+    }
+    void chooseProject()
+    {
+        chooser = std::make_unique<juce::FileChooser>("Elige la carpeta de tu proyecto", proc.projectDir);
+        const juce::Component::SafePointer<Editor> safe(this);
+        chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+            [safe](const juce::FileChooser& c)
+            {
+                if (safe == nullptr || ! c.getResult().isDirectory()) return;
+                safe->proc.projectDir = c.getResult();
+                safe->collectNow(true);
+            });
+    }
+
+    // --- Nombre del preset en la cabecera ---
+    juce::File currentPreset() const
+    {
+        if (proc.presetFile.existsAsFile() && proc.presetFile.getFileNameWithoutExtension() == proc.presetName) return proc.presetFile;
+        return lib::findPreset(proc.presetName);
+    }
+    void renameCurrent(const juce::String& typed)
+    {
+        const auto name = juce::File::createLegalFileName(typed).trim();
+        if (name.isNotEmpty() && name != proc.presetName)
+        {
+            const auto file = currentPreset();
+            if (! file.existsAsFile()) tell("Primero guarda el preset para poder cambiarle el nombre.");
+            else if (const auto renamed = lib::renamePreset(file, name); renamed == juce::File())
+                tell("No se pudo: ya hay un preset con ese nombre.");
+            else { proc.presetName = name; proc.presetFile = renamed; }
+        }
+        refresh();
+    }
+    void presetMenu()
+    {
+        juce::PopupMenu m;
+        const auto file = currentPreset();
+        m.addItem(juce::String::fromUTF8("Abrir ubicaci\xc3\xb3n"), file.existsAsFile(), false, [file] { file.revealToUser(); });
+        m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(presetLabel).withDeletionCheck(*this));
+    }
+
     // --- Presets ---
     // Una sola ventana: nombre, carpeta y cual es el preset Default
     void savePresetAs()
@@ -2136,6 +2325,7 @@ private:
             for (const auto& f : files) { presets.add(f); choices.add(f.getParentDirectory().getFileName() + " / " + f.getFileNameWithoutExtension()); }
         }
         if (folders.isEmpty()) folderNames.add("Artistas");
+        folderNames.add("Sin carpeta (suelto)");
         dialog = std::make_unique<juce::AlertWindow>("Guardar preset", juce::String(), juce::MessageBoxIconType::NoIcon, this);
         dialog->addTextEditor("n", proc.presetName.isNotEmpty() ? proc.presetName : juce::String("Default"), "Nombre:");
         dialog->addComboBox("c", folderNames, "Carpeta:");
@@ -2171,7 +2361,8 @@ private:
                 return;
             }
             const auto folder = fresh.isNotEmpty() ? lib::presetsDir().getChildFile(fresh)
-                              : folders.isEmpty() ? lib::presetsDir().getChildFile("Artistas") : folders[where];
+                              : where < folders.size() ? folders[where]
+                              : folders.isEmpty() && where == 0 ? lib::presetsDir().getChildFile("Artistas") : lib::presetsDir();
             if (name.isEmpty()) return;
             const auto file = folder.getChildFile(name + lib::presetExt);
             juce::MessageManager::callAsync([safe, file, choice, chosen, keep]   // otra ventana: fuera de esta
@@ -2191,7 +2382,7 @@ private:
             juce::MessageManager::callAsync([safe] { if (safe != nullptr) safe->tell("No se pudo guardar el preset."); });
             return;
         }
-        lib::addFolder(file.getParentDirectory());
+        if (file.getParentDirectory() != lib::presetsDir()) lib::addFolder(file.getParentDirectory());
         if (! keep) lib::setDefaultPreset(choice == 1 ? file : chosen);
         refresh();
     }
@@ -2222,7 +2413,7 @@ private:
         files.sort();
         for (const auto& f : files)
         {
-            m.addItem(presetItem(f, f.getFileNameWithoutExtension()));
+            if (f != lib::defaultPreset()) m.addItem(presetItem(f, f.getFileNameWithoutExtension()));   // el Default ya sale arriba
             erase.addItem(f.getFileNameWithoutExtension(), [safe, f]
             {
                 if (safe != nullptr)
@@ -2233,45 +2424,32 @@ private:
         if (files.isEmpty() && subfolders.isEmpty()) m.addItem("(vacia)", false, false, [] {});
         m.addSeparator();
         if (! files.isEmpty()) m.addSubMenu("Eliminar un preset", erase);
-        if (depth == 0) m.addItem("Quitar carpeta de la lista (no borra)", [folder] { lib::removeFolder(folder); });
-        m.addItem("Eliminar carpeta...", [safe, folder]
-        {
-            if (safe != nullptr)
-                safe->ask("Eliminar la carpeta \"" + folder.getFileName() + "\" con todo lo que tiene dentro? Va a la papelera.", "Eliminar", false,
-                          [safe, folder](juce::String)
-                          {
-                              if (safe == nullptr) return;
-                              if (folder.moveToTrash()) lib::removeFolder(folder); else safe->tell("No se pudo eliminar la carpeta.");
-                          });
-        });
         return m;
     }
     juce::PopupMenu loadMenu()
     {
-        juce::PopupMenu m, forget;
+        juce::PopupMenu m, recent;
+        const juce::Component::SafePointer<Editor> safe(this);
         const auto folders = lib::folders();
-        const auto used = lib::recents();
+        // arriba: el Default y los presets sueltos, cada uno una sola vez
         m.addSectionHeader("Presets");
-        forget.addSectionHeader("Quitar de la lista");
-        for (const auto& f : used)
-        {
-            m.addItem(presetItem(f, f.getFileNameWithoutExtension()));
-            forget.addItem(f.getFileNameWithoutExtension(), [f] { lib::removeRecent(f); });
-        }
-        if (used.isEmpty()) m.addItem("(ninguno todavia)", false, false, [] {});
-        else
-        {
-            forget.addSeparator();
-            forget.addItem("Vaciar la lista", [] { lib::clearRecents(); });
-        }
-        m.addSubMenu("Recientes", forget, ! used.isEmpty());
+        auto top = lib::presetsDir().findChildFiles(juce::File::findFiles, false, juce::String("*") + lib::presetExt);
+        top.sort();
+        const auto start = lib::defaultPreset();
+        if (start != juce::File()) { top.removeAllInstancesOf(start); top.insert(0, start); }
+        for (const auto& f : top) m.addItem(presetItem(f, f.getFileNameWithoutExtension()));
         for (const auto& folder : folders) m.addSubMenu(folder.getFileName(), folderMenu(folder, 0));
-        auto loose = lib::presetsDir().findChildFiles(juce::File::findFiles, false, juce::String("*") + lib::presetExt);
-        loose.sort();
-        for (const auto& f : loose) m.addItem(presetItem(f, f.getFileNameWithoutExtension()));
+        const auto used = lib::recents();
+        int id = 1000;
+        for (const auto& f : used)
+            recent.addCustomItem(id++, std::make_unique<ui::RecentRow>(f.getFileNameWithoutExtension(),
+                                     [safe, f] { if (safe != nullptr) safe->openPreset(f); },
+                                     [f] { lib::removeRecent(f); }), nullptr, f.getFileNameWithoutExtension());
+        m.addSubMenu("Recientes", recent, ! used.isEmpty());
         m.addItem("Carpeta de presets", [] { lib::presetsDir().revealToUser(); });
         return m;
-    }    juce::TextButton banks[4], tabs[3], fxTabs[5], chips[maxLayers],
+    }
+    juce::TextButton banks[4], tabs[3], fxTabs[5], chips[maxLayers],
                      gate { "Gate" }, reverse { "Reverse" };
     ui::IconButton add { ui::IconButton::Add, "Agregar muestra" }, remove { ui::IconButton::Remove, "Quitar capa" };
     juce::ComboBox mode;
@@ -2295,16 +2473,13 @@ private:
     int layerPad = 0;
     bool modPress = false;
     juce::Time menuTime;
-    struct TabKey : public juce::KeyListener
+    struct NavKey : public juce::KeyListener
     {
-        std::function<void(bool)> onTab;
-        bool keyPressed(const juce::KeyPress& k, juce::Component*) override
-        {
-            if (k.getKeyCode() != juce::KeyPress::tabKey) return false;
-            onTab(k.getModifiers().isShiftDown());
-            return true;
-        }
-    } nameTab, pickerTab;
+        std::function<bool(const juce::KeyPress&)> on;
+        bool keyPressed(const juce::KeyPress& k, juce::Component*) override { return on && on(k); }
+    } nameNav, pickerNav;
+    bool tabDown = false, tabUsed = false, tabBack = false;
+    juce::Label presetLabel;
     juce::Component::SafePointer<juce::CallOutBox> pickerBox;
     int shownSkin = 0, shownNote = -1, dragSource = -1;
     juce::uint32 crossed = 0;      // capas que muestran la (x)
@@ -2503,6 +2678,12 @@ private:
     }
     void timerCallback() override
     {
+        if (tabDown && ! juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::tabKey))   // TAB solo: pad siguiente
+        {
+            tabDown = false;
+            if (! tabUsed && (padName.isBeingEdited() || pickerBox != nullptr))
+                goToPad((selected + (tabBack ? numPads - 1 : 1)) % numPads);
+        }
         const auto hits = proc.hits.exchange(0);
         if (tab == 1) graph.update();
         if (shownSkin != ui::skin) applySkin(ui::skin);   // cambiado desde otra ventana
@@ -2582,6 +2763,7 @@ private:
             chips[i].setButtonText((crossed & (1u << i)) != 0 ? juce::String::fromUTF8("\xc3\x97") : juce::String(i + 1));
             chips[i].setToggleState((layerMask() & (1u << i)) != 0, juce::dontSendNotification);
             chips[i].setColour(juce::TextButton::buttonOnColourId, colour);
+            chips[i].setColour(juce::TextButton::textColourOnId, juce::Colour(colour.getPerceivedBrightness() > 0.5f ? 0xff121212 : 0xffffffff));
         }
         for (int i = 0; i < 3; ++i)
         {
@@ -2646,6 +2828,8 @@ private:
         layerVol.setValue(hasLayer() ? p.layers[layer].vol.load() : 0.0f, juce::dontSendNotification);
         layerPitch.setValue(hasLayer() ? p.layers[layer].pitch.load() : 0.0f, juce::dontSendNotification);
         master.setValue(proc.master.load(), juce::dontSendNotification);
+        if (! presetLabel.isBeingEdited())
+            presetLabel.setText((proc.presetName.isNotEmpty() ? proc.presetName : juce::String("Default")).toUpperCase(), juce::dontSendNotification);
         wave.repaint();
         graph.repaint();
         repaint();

@@ -31,7 +31,7 @@ static const Setting settings[numSettings] = {
     { "vol", "Volumen", -48, 12, 0, 0.1f },   { "pan", "Paneo", -1, 1, 0, 0.01f },
     { "pitch", "Tono", -24, 24, 0, 0.01f },   { "atk", "Attack", 0, 2, 0, 0.001f },
     { "decay", "Decay", 0.005f, 8, 8, 0.001f }, { "start", "Inicio", 0, 1, 0, 0.001f },
-    { "end", "Final", 0, 1, 1, 0.001f },           { "choke", "Choke", 0, 9, 0, 1 },
+    { "end", "Final", 0, 1, 1, 0.001f },           { "choke", "Choke", 0, 11, 0, 1 },
     { "gate", "Modo gate", 0, 1, 0, 1 },           { "rev", "Reverse", 0, 1, 0, 1 },
     { "mode", "Modo capas", 0, 2, 0, 1 },
     { "hvel", "Velocity", 0, 1, 0, 0.01f },        { "hpitch", "Pitch", 0, 1, 0, 0.01f },
@@ -296,7 +296,7 @@ public:
         if (start != juce::File() && start.loadFileAsData(data))
         {
             applyState(data.getData(), (int) data.getSize());
-            if (getXmlFromBinary(data.getData(), (int) data.getSize()) != nullptr) presetName = start.getFileNameWithoutExtension();
+            if (getXmlFromBinary(data.getData(), (int) data.getSize()) != nullptr) { presetName = start.getFileNameWithoutExtension(); presetFile = start; }
         }
         applyMidiMap();   // las instancias nuevas usan el mapeo guardado
     }
@@ -325,14 +325,46 @@ public:
 
     // --- Presets: el kit completo en un archivo ---
     juce::String presetName;
+    juce::File presetFile;    // el archivo del que salio
+    juce::File projectDir;    // carpeta del proyecto, donde se copian las muestras
+    // Copia las muestras que usan los pads a <proyecto>/Sample Drum. Devuelve cuantas copio, o -1 si fallo.
+    int collectSamples()
+    {
+        if (projectDir == juce::File() || ! projectDir.isDirectory()) return -1;
+        const auto folder = projectDir.getChildFile("Sample Drum");
+        int copied = 0;
+        bool failed = false, moved = false;
+        for (auto& p : pads)
+            for (int i = 0; i < p.numLayers; ++i)
+            {
+                const juce::File source(p.layers[i].path);
+                if (! source.existsAsFile() || source.getParentDirectory() == folder) continue;
+                if (folder.createDirectory().failed()) return -1;
+                auto target = folder.getChildFile(source.getFileName());
+                for (int n = 2; target.existsAsFile() && ! target.hasIdenticalContentTo(source); ++n)   // otro audio con el mismo nombre
+                    target = folder.getChildFile(source.getFileNameWithoutExtension() + " " + juce::String(n) + source.getFileExtension());
+                if (! target.existsAsFile())
+                {
+                    if (! source.copyFileTo(target)) { failed = true; continue; }
+                    ++copied;
+                }
+                const juce::SpinLock::ScopedLockType sl(lock);
+                p.layers[i].path = target.getFullPathName();   // el proyecto pasa a usar la copia
+                moved = true;
+            }
+        if (moved) changed.sendChangeMessage();
+        return failed ? -1 : copied;
+    }
     bool savePreset(const juce::File& file)
     {
         const auto before = presetName;
+        const auto beforeFile = presetFile;
         presetName = file.getFileNameWithoutExtension();
+        presetFile = file;
         juce::MemoryBlock data;
-        getStateInformation(data);
+        writeState(data);
         file.getParentDirectory().createDirectory();
-        if (! file.replaceWithData(data.getData(), data.getSize())) { presetName = before; return false; }
+        if (! file.replaceWithData(data.getData(), data.getSize())) { presetName = before; presetFile = beforeFile; return false; }
         lib::addRecent(file);
         changed.sendChangeMessage();
         return true;
@@ -350,6 +382,7 @@ public:
         commit();
         applyState(data.getData(), (int) data.getSize());
         presetName = file.getFileNameWithoutExtension();
+        presetFile = file;
         applyMidiMap();
         commit();
         lib::addRecent(file);
@@ -365,7 +398,7 @@ public:
 
     Pad pads[numPads];
     std::atomic<juce::uint64> uiTriggers { 0 }, hits { 0 };   // hits: para iluminar los pads
-    static constexpr int chokeSelf = 9;                        // Choke: 0 Off, 1-8 grupos, 9 Self
+    static constexpr int chokeSelf = 11;                       // Choke: 0 Off, 1-10 grupos, 11 Self
     // escucha de capas sueltas desde la interfaz
     std::atomic<juce::uint32> previewLayers { 0 };
     std::atomic<int> previewPad { 0 };
@@ -590,11 +623,17 @@ public:
 
     void getStateInformation(juce::MemoryBlock& dest) override
     {
+        if (projectDir != juce::File()) collectSamples();   // al guardar el proyecto en el DAW
         const juce::SpinLock::ScopedLockType sl(lock);
-        writeState(dest);
+        writeState(dest, true);
     }
     void setStateInformation(const void* data, int size) override
     {
+        if (auto xml = getXmlFromBinary(data, size); xml != nullptr && xml->hasTagName("PadForge"))
+        {
+            const auto folder = xml->getStringAttribute("project");
+            projectDir = juce::File::isAbsolutePath(folder) ? juce::File(folder) : juce::File();
+        }
         applyState(data, size);
         ++generation;
     }
@@ -604,6 +643,9 @@ public:
         if (xml == nullptr || ! xml->hasTagName("PadForge")) return;
         master = (float) juce::jlimit(-48.0, 12.0, xml->getDoubleAttribute("master"));
         presetName = xml->getStringAttribute("preset");
+        const auto from = xml->getStringAttribute("presetFile");
+        presetFile = juce::File::isAbsolutePath(from) ? juce::File(from) : juce::File();
+        const bool oldChoke = xml->getIntAttribute("v", 1) < 2;   // antes Self era el 9
         for (int i = 0; i < numPads; ++i) { clearPad(i); pads[i].note = firstNote + i; pads[i].colour = 0; pads[i].name.clear(); }
         for (auto* e : xml->getChildIterator())
         {
@@ -612,6 +654,7 @@ public:
             for (int k = 0; k < numSettings; ++k)
                 pads[i].v[k] = juce::jlimit(settings[k].min, settings[k].max,
                                             (float) e->getDoubleAttribute(settings[k].id, settings[k].def));
+            if (oldChoke && juce::roundToInt(pads[i].v[Choke].load()) == 9) pads[i].v[Choke] = (float) chokeSelf;
             pads[i].note = juce::jlimit(0, 127, e->getIntAttribute("note", firstNote + i));
             pads[i].name = e->getStringAttribute("name");
             pads[i].colour = (juce::uint32) e->getStringAttribute("colour").getHexValue32();
@@ -678,11 +721,14 @@ private:
         applyState(current.state.getData(), (int) current.state.getSize());
         purge();
     }
-    void writeState(juce::MemoryBlock& dest)
+    void writeState(juce::MemoryBlock& dest, bool forHost = false)
     {
         juce::XmlElement xml("PadForge");
         xml.setAttribute("master", (double) master.load());
         xml.setAttribute("preset", presetName);
+        xml.setAttribute("presetFile", presetFile.getFullPathName());
+        xml.setAttribute("v", 2);
+        if (forHost && projectDir != juce::File()) xml.setAttribute("project", projectDir.getFullPathName());
         for (int i = 0; i < numPads; ++i)
         {
             auto* e = xml.createNewChildElement("pad");

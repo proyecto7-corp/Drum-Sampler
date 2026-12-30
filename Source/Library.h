@@ -83,6 +83,37 @@ inline void saveCustomColours(const juce::Array<juce::uint32>& list)
     writeLines("colores.txt", lines);
 }
 
+inline juce::File findPreset(const juce::String& name)
+{
+    if (name.isEmpty()) return {};
+    auto roots = juce::Array<juce::File>(presetsDir());
+    for (const auto& line : readLines("carpetas.txt"))
+        if (juce::File::isAbsolutePath(line)) roots.add(juce::File(line));
+    for (const auto& root : roots)
+        for (const auto& f : root.findChildFiles(juce::File::findFiles, true, juce::String("*") + presetExt))
+            if (f.getFileNameWithoutExtension() == name) return f;
+    return {};
+}
+// Cambia el nombre del archivo original y lo actualiza en recientes y en Default
+inline juce::File renamePreset(const juce::File& from, const juce::String& name)
+{
+    const auto to = from.getSiblingFile(name + presetExt);
+    if (to.getFileName() == from.getFileName()) return from;
+    if (to.getFileName().equalsIgnoreCase(from.getFileName()))   // solo cambian mayusculas
+    {
+        const auto temp = from.getSiblingFile(name + ".tmp-rename");
+        if (! from.moveFileTo(temp) || ! temp.moveFileTo(to)) return {};
+    }
+    else if (to.existsAsFile() || ! from.moveFileTo(to)) return {};
+    for (const char* list : { "recientes.txt", "default.txt" })
+    {
+        auto lines = readLines(list);
+        for (auto& line : lines) if (line == from.getFullPathName()) line = to.getFullPathName();
+        if (! lines.isEmpty()) writeLines(list, lines);
+    }
+    return to;
+}
+
 // --- Carpetas: las de "Presets" mas las agregadas; "quitar" solo las saca de la lista ---
 inline juce::Array<juce::File> folders()
 {
@@ -146,7 +177,8 @@ enum ActionId
     actClear = 9, actUndo, actRedo, actSave, actLoad, actRename, actPlay, actPrevPad, actNextPad,
     actForma, actEfectos, actHumanizar, actBankA, actBankB, actBankC, actBankD, actDual,
     actName, actColour, actLearn, actReverse, actGate, actMono, actInvert, actCurve, actAdd, actRemove,
-    actColor1, actNoColour = actColor1 + 9, actPad1, actLayer10 = actPad1 + 16, actCompact = actLayer10 + 7, numActions
+    actColor1, actNoColour = actColor1 + 9, actPad1, actLayer10 = actPad1 + 16, actCompact = actLayer10 + 7, actChoke0, actChokeSelf = actChoke0 + 11,
+    actOnForma, actOnFx, actOnHum, actSplit, actCollect, numActions
 };
 static const Action actions[numActions] = {
     { "capa1", "Tocar muestra 1", "" }, { "capa2", "Tocar muestra 2", "" }, { "capa3", "Tocar muestra 3", "" },
@@ -157,9 +189,9 @@ static const Action actions[numActions] = {
     { "tocar", "Tocar el pad", "" }, { "anterior", "Pad anterior", "" }, { "siguiente", "Pad siguiente", "" },
     { "forma", "Ver Forma", "" }, { "efectos", "Ver Efectos", "" }, { "humanizar", "Ver Humanizar", "" },
     { "bancoa", "Banco A", "" }, { "bancob", "Banco B", "" }, { "bancoc", "Banco C", "" }, { "bancod", "Banco D", "" },
-    { "dosbancos", "Juntar bancos", "" }, { "nombre", "Nombrar", "" }, { "color", "Color del pad", "" },
-    { "midi", "Detectar MIDI", "" }, { "reverse", "Reverse", "" }, { "gate", "Gate", "" }, { "mono", "Mono", "" },
-    { "fase", "Invertir fase", "" }, { "curva", "Restablecer curva", "" }, { "agregar", "Agregar muestra", "" },
+    { "dosbancos", "Juntar bancos", "" }, { "nombre", "Nombrar", "" }, { "color", "Abrir / cerrar ventana de color", "" },
+    { "midi", "Detectar MIDI", "" }, { "reverse", "Reverse", "" }, { "gate", "Gate", "" }, { "mono", "Activar / desactivar Mono", "" },
+    { "fase", "Activar / desactivar Inv. fase", "" }, { "curva", "Restablecer curva", "" }, { "agregar", "Agregar muestra", "" },
     { "quitar", "Quitar capa", "" },
     { "color1", "Color 1", "1" },
     { "color2", "Color 2", "2" },
@@ -194,7 +226,22 @@ static const Action actions[numActions] = {
     { "capa14", "Tocar muestra 14", "" },
     { "capa15", "Tocar muestra 15", "" },
     { "capa16", "Tocar muestra 16", "" },
-    { "ocultar", "Ocultar edici\xc3\xb3n", "" }
+    { "ocultar", "Ocultar edici\xc3\xb3n", "" },
+    { "choke0", "Choke Off", "" },
+    { "choke1", "Choke 1", "" },
+    { "choke2", "Choke 2", "" },
+    { "choke3", "Choke 3", "" },
+    { "choke4", "Choke 4", "" },
+    { "choke5", "Choke 5", "" },
+    { "choke6", "Choke 6", "" },
+    { "choke7", "Choke 7", "" },
+    { "choke8", "Choke 8", "" },
+    { "choke9", "Choke 9", "" },
+    { "choke10", "Choke 10", "" },
+    { "choke11", "Choke Self", "" },
+    { "onforma", "Activar / desactivar Forma", "" }, { "onfx", "Activar / desactivar Efectos", "" },
+    { "onhum", "Activar / desactivar Humanizar", "" }, { "repartir", "Activar Repartir", "" },
+    { "copiar", "Copiar archivos originales", "ctrl + S" }
 };
 
 inline juce::KeyPress defaultKey(int a)
