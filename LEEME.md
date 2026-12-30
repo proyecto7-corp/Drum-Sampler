@@ -65,7 +65,7 @@ Después reescanea los plugins en tu DAW.
 
 ## Novedades de Sample Drum 1.0
 
-- Clic derecho en un pad > **Renombrar pad**, o clic en el nombre bajo las perillas.
+- Clic derecho en un pad > **Nombre**, o clic en el nombre bajo las perillas.
 - Bajo el nombre: color, detectar MIDI y nota (iconos; el nombre sale al pasar el mouse).
 - **Forma**: Attack y Decay (en "Max" no decae), con Gate y Reverse debajo.
 - Curva de volumen: un clic crea un punto, clic derecho lo borra. **Ctrl + doble clic** sobre la onda
@@ -127,6 +127,7 @@ Después reescanea los plugins en tu DAW.
 - **Ctrl + arrastrar** un pad lo duplica en otro (conserva la nota MIDI del destino). Shift + arrastrar selecciona varios.
 - **Ajustes > Midi**: guardar, aplicar o restablecer tu mapeo.
 - **Ajustes > Atajos**: colores, Pad 1 a 16 y las demás funciones. "Tocar muestra 1 a 16" no tiene tecla de fábrica.
+- **Juntar bancos** muestra A+B o C+D a la vez. **Ocultar edición** deja solo los pads y sus perillas. Ambas están en Ajustes y en Atajos.
 - **Renombrar**: nombra los pads de A, B, C y D según su primera muestra.
 
 ## Limitaciones de esta versión

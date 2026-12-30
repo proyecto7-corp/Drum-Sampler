@@ -146,7 +146,7 @@ enum ActionId
     actClear = 9, actUndo, actRedo, actSave, actLoad, actRename, actPlay, actPrevPad, actNextPad,
     actForma, actEfectos, actHumanizar, actBankA, actBankB, actBankC, actBankD, actDual,
     actName, actColour, actLearn, actReverse, actGate, actMono, actInvert, actCurve, actAdd, actRemove,
-    actColor1, actNoColour = actColor1 + 9, actPad1, actLayer10 = actPad1 + 16, numActions = actLayer10 + 7
+    actColor1, actNoColour = actColor1 + 9, actPad1, actLayer10 = actPad1 + 16, actCompact = actLayer10 + 7, numActions
 };
 static const Action actions[numActions] = {
     { "capa1", "Tocar muestra 1", "" }, { "capa2", "Tocar muestra 2", "" }, { "capa3", "Tocar muestra 3", "" },
@@ -157,7 +157,7 @@ static const Action actions[numActions] = {
     { "tocar", "Tocar el pad", "" }, { "anterior", "Pad anterior", "" }, { "siguiente", "Pad siguiente", "" },
     { "forma", "Ver Forma", "" }, { "efectos", "Ver Efectos", "" }, { "humanizar", "Ver Humanizar", "" },
     { "bancoa", "Banco A", "" }, { "bancob", "Banco B", "" }, { "bancoc", "Banco C", "" }, { "bancod", "Banco D", "" },
-    { "dosbancos", "Ver dos bancos", "" }, { "nombre", "Nombrar", "" }, { "color", "Color del pad", "" },
+    { "dosbancos", "Juntar bancos", "" }, { "nombre", "Nombrar", "" }, { "color", "Color del pad", "" },
     { "midi", "Detectar MIDI", "" }, { "reverse", "Reverse", "" }, { "gate", "Gate", "" }, { "mono", "Mono", "" },
     { "fase", "Invertir fase", "" }, { "curva", "Restablecer curva", "" }, { "agregar", "Agregar muestra", "" },
     { "quitar", "Quitar capa", "" },
@@ -193,7 +193,8 @@ static const Action actions[numActions] = {
     { "capa13", "Tocar muestra 13", "" },
     { "capa14", "Tocar muestra 14", "" },
     { "capa15", "Tocar muestra 15", "" },
-    { "capa16", "Tocar muestra 16", "" }
+    { "capa16", "Tocar muestra 16", "" },
+    { "ocultar", "Ocultar edici\xc3\xb3n", "" }
 };
 
 inline juce::KeyPress defaultKey(int a)

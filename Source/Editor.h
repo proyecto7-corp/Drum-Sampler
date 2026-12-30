@@ -1161,14 +1161,15 @@ struct ShortcutPanel : public juce::Component
         const auto range = [&order](int first, int count) { for (int k = 0; k < count; ++k) order.push_back(first + k); };
         range(lib::actColor1, 10); range(lib::actPad1, 16); range(lib::actLayer1, 9); range(lib::actLayer10, 7);
         order.push_back(lib::actName); order.push_back(lib::actRename);
+        order.push_back(lib::actCompact);
         for (int i = lib::actClear; i < lib::actColor1; ++i) if (i != lib::actName && i != lib::actRename) order.push_back(i);
-        const auto row = [order](int i) { return (int) (std::find(order.begin(), order.end(), i) - order.begin()); };
+        for (int i = 0; i < lib::numActions; ++i) rows[i] = (int) (std::find(order.begin(), order.end(), i) - order.begin());
         restore.onClick = [this] { shortcuts.reset(); shortcuts.save(); listening = -1; refresh(); };
         done.onClick = close;
         for (auto* b : { &autoName, &restore, &done }) { b->setWantsKeyboardFocus(false); addAndMakeVisible(b); }
         for (int i = 0; i < lib::numActions; ++i)
         {
-            auto* name = names.add(new juce::Label({}, lib::actions[i].label));
+            auto* name = names.add(new juce::Label({}, juce::String::fromUTF8(lib::actions[i].label)));
             name->setColour(juce::Label::textColourId, ui::text);
             auto* key = keys.add(new juce::TextButton());
             key->onClick = [this, i] { listening = listening == i ? -1 : i; refresh(); };
@@ -1180,11 +1181,7 @@ struct ShortcutPanel : public juce::Component
                 c->setWantsKeyboardFocus(false);
                 list.addAndMakeVisible(c);
             }
-            name->setBounds(4, row(i) * 30, 250, 26);
-            key->setBounds(262, row(i) * 30, 160, 26);
-            clear->setBounds(428, row(i) * 30, 28, 26);
         }
-        list.setSize(462, lib::numActions * 30);
         view.setViewedComponent(&list, false);
         view.setScrollBarsShown(true, false);
         addAndMakeVisible(view);
@@ -1212,7 +1209,7 @@ struct ShortcutPanel : public juce::Component
             keys[i]->setToggleState(i == listening, juce::dontSendNotification);
         }
     }
-    juce::Rectangle<int> box() const { return getLocalBounds().withSizeKeepingCentre(500, 660); }
+    juce::Rectangle<int> box() const { return getLocalBounds().withSizeKeepingCentre(juce::jmin(500, getWidth() - 16), 660); }
     void paint(juce::Graphics& g) override
     {
         g.fillAll(juce::Colours::black.withAlpha(0.65f));
@@ -1234,11 +1231,21 @@ struct ShortcutPanel : public juce::Component
         autoName.setBounds(r.removeFromTop(32));
         r.removeFromTop(8);
         auto bottom = r.removeFromBottom(32);
-        restore.setBounds(bottom.removeFromLeft(230));
-        done.setBounds(bottom.removeFromRight(230));
+        restore.setBounds(bottom.removeFromLeft((bottom.getWidth() - 12) / 2));
+        done.setBounds(bottom.withTrimmedLeft(12));
         r.removeFromBottom(8);
         view.setBounds(r);
+        const int w = r.getWidth() - view.getScrollBarThickness() - 2;
+        list.setSize(w, lib::numActions * 30);
+        for (int i = 0; i < names.size(); ++i)
+        {
+            const int y = rows[i] * 30, keyWidth = juce::jmin(160, w / 2 - 36);
+            clears[i]->setBounds(w - 30, y, 28, 26);
+            keys[i]->setBounds(w - 36 - keyWidth, y, keyWidth, 26);
+            names[i]->setBounds(4, y, keys[i]->getX() - 10, 26);
+        }
     }
+    int rows[lib::numActions] {};
     lib::Shortcuts& shortcuts;
     std::function<void()> onClose;
     int listening = -1;
@@ -1523,9 +1530,10 @@ public:
         proc.commit();
         const auto prefs = juce::StringArray::fromTokens(ui::prefsFile().loadFileAsString(), false);
         dual = prefs.size() > 1 && prefs[1].getIntValue() != 0;
+        compact = prefs.size() > 2 && prefs[2].getIntValue() != 0;
         applySkin(prefs.size() > 0 ? prefs[0].getIntValue() : 0);
         sync();
-        setSize(1000 + extra(), 740);
+        resizeWindow();
         refresh();
         startTimerHz(30);
     }
@@ -1582,6 +1590,7 @@ public:
             case lib::actForma: case lib::actEfectos: case lib::actHumanizar: showTab(a - lib::actForma); break;
             case lib::actBankA: case lib::actBankB: case lib::actBankC: case lib::actBankD: press(banks[a - lib::actBankA]); break;
             case lib::actDual: showDual(! dual); break;
+            case lib::actCompact: showCompact(! compact); break;
             case lib::actName: padName.showEditor(); break;
             case lib::actColour: press(colourButton); break;
             case lib::actLearn: press(learn); break;
@@ -1640,6 +1649,7 @@ public:
     void testSync() { sync(); }
     void testKey(int code, bool ctrl) { keyPressed(juce::KeyPress(code, ctrl ? juce::ModifierKeys::commandModifier : 0, 0)); }
     void testDual(bool on) { showDual(on); }
+    void testCompact(bool on) { showCompact(on); }
     bool testPress(const juce::KeyPress& k) { return keyPressed(k); }
     void testShortcuts() { openShortcuts(); }
     void testClosePanel() { shortcutPanel.reset(); }
@@ -1658,7 +1668,7 @@ public:
     {
         const int x = extra();
         g.fillAll(ui::bg);
-        ui::panel(g, { 12, 12, 976 + x, 44 });
+        ui::panel(g, { 12, 12, getWidth() - 24, 44 + top() });
         g.setFont(ui::font(21.0f, true));
         g.setColour(ui::text);
         g.drawText("Sample", 32, 10, 80, 48, juce::Justification::centredLeft);
@@ -1666,13 +1676,14 @@ public:
         g.drawText("Drum", 110, 10, 60, 48, juce::Justification::centredLeft);
         g.setColour(ui::dim);
         g.setFont(ui::font(12.0f));
-        g.drawText("MASTER", 737 + x, 10, 60, 48, juce::Justification::centredRight);
+        g.drawText("MASTER", master.getX() - 62, master.getY() - 10, 56, 48, juce::Justification::centredRight);
         g.setFont(ui::font(15.0f, true));
         g.setColour(ui::accent);
         g.drawFittedText((proc.presetName.isNotEmpty() ? proc.presetName : juce::String("Default")).toUpperCase(),
-                         { 440 + x, 14, 212, 40 }, juce::Justification::centred, 2, 1.0f);
+                         compact ? juce::Rectangle<int>(24, 56, savePresetButton.getX() - 28, 36) : juce::Rectangle<int>(440 + x, 14, 212, 40),
+                         juce::Justification::centred, 2, 1.0f);
 
-        ui::panel(g, { 12, 500, 420 + x, 228 });
+        ui::panel(g, { 12, 500 + top(), 420 + x, 228 });
         g.addTransform(juce::AffineTransform::translation((float) x, 0.0f));   // columna derecha
         ui::panel(g, { 444, 68, 544, 310 });
         ui::panel(g, { 444, 388, 544, 340 });
@@ -1700,21 +1711,30 @@ public:
         const int x = extra();
         const auto place = [x](juce::Component& c, int left, int top, int w, int h) { c.setBounds(left + x, top, w, h); };
         // A B C D alineados con el borde derecho de los pads
-        for (int i = 0; i < 4; ++i) place(banks[i], 276 + i * 40, 20, 36, 28);
-        place(savePresetButton, 660, 20, 32, 28);
-        place(loadPresetButton, 696, 20, 32, 28);
+        for (int i = 0; i < 4; ++i) place(banks[i], 276 + i * 40 - (compact ? 20 : 0), 20, 36, 28);   // oculto: mismo margen que el titulo
+        if (compact)   // segunda fila: preset, guardar, cargar y master
+        {
+            master.setBounds(getWidth() - 27 - 150, 58, 150, 28);
+            loadPresetButton.setBounds(master.getX() - 96, 58, 32, 28);
+            savePresetButton.setBounds(master.getX() - 132, 58, 32, 28);
+        }
+        else
+        {
+            place(savePresetButton, 660, 20, 32, 28);
+            place(loadPresetButton, 696, 20, 32, 28);
+            place(master, 803, 20, 170, 28);   // el valor termina a la misma distancia del borde que "Sample"
+        }
         if (shortcutPanel != nullptr) shortcutPanel->setBounds(getLocalBounds());
-        place(master, 803, 20, 170, 28);   // el valor termina a 20 px del borde, como "Sample"
         for (int i = 0; i < numCells; ++i)   // pad 1 abajo a la izquierda, estilo MPC
-            grid[i].setBounds(9 + (i / padsPerBank) * 428 + (i % 4) * 107, 65 + (3 - (i % padsPerBank) / 4) * 107, 105, 105);
+            grid[i].setBounds(9 + (i / padsPerBank) * 428 + (i % 4) * 107, 65 + top() + (3 - (i % padsPerBank) / 4) * 107, 105, 105);
 
-        for (int i = 0; i < quick.size(); ++i) quick[i]->setBounds(22 + x / 2 + i * 100, 508, 100, 116);
-        padName.setBounds(62 + x / 2, 638, 320, 32);
+        for (int i = 0; i < quick.size(); ++i) quick[i]->setBounds(22 + x / 2 + i * 100, 508 + top(), 100, 116);
+        padName.setBounds(62 + x / 2, 638 + top(), 320, 32);
         // cuatro botones centrados bajo el nombre
-        colourButton.setBounds(138 + x / 2, 680, 36, 34);
-        learn.setBounds(182 + x / 2, 680, 36, 34);
-        noteButton.setBounds(226 + x / 2, 680, 36, 34);
-        output.setBounds(270 + x / 2, 680, 36, 34);
+        colourButton.setBounds(138 + x / 2, 680 + top(), 36, 34);
+        learn.setBounds(182 + x / 2, 680 + top(), 36, 34);
+        noteButton.setBounds(226 + x / 2, 680 + top(), 36, 34);
+        output.setBounds(270 + x / 2, 680 + top(), 36, 34);
 
         place(mode, 456, 80, 130, 28);
         place(flat, 872, 80, 32, 28);
@@ -1758,7 +1778,7 @@ private:
     ui::Graph graph;
     static constexpr int numCells = 2 * padsPerBank;   // la segunda mitad solo se ve con dos bancos
     ui::PadButton grid[numCells];
-    bool dual = false;
+    bool dual = false, compact = false;
     juce::uint64 multi = 0;   // pads seleccionados con Ctrl (incluye el principal)
     // copia del pad principal para saber que ha cambiado
     int basePad = 0;
@@ -1990,15 +2010,28 @@ private:
     {
         const auto f = ui::prefsFile();
         f.getParentDirectory().createDirectory();
-        f.replaceWithText(juce::String(ui::skin) + " " + juce::String((int) dual));
+        f.replaceWithText(juce::String(ui::skin) + " " + juce::String((int) dual) + " " + juce::String((int) compact));
     }
     void showDual(bool on)
     {
         dual = on;
         savePrefs();
-        setSize(1000 + extra(), 740);
-        resized();
+        resizeWindow();
         refresh();
+    }
+    // Con la edicion oculta solo quedan los pads y sus perillas; la columna derecha queda fuera de la ventana
+    void showCompact(bool on)
+    {
+        compact = on;
+        savePrefs();
+        resizeWindow();
+        refresh();
+    }
+    int top() const { return compact ? 44 : 0; }   // la cabecera pasa a dos filas
+    void resizeWindow()
+    {
+        setSize((compact ? 444 : 1000) + extra(), 740 + top());
+        resized();
     }
     juce::PopupMenu settingsPopup()
     {
@@ -2029,7 +2062,8 @@ private:
         m.addItem("Atajos...", [safe] { if (safe != nullptr) safe->openShortcuts(); });
         m.addItem("Renombrar", [safe] { if (safe != nullptr) safe->autoRename(); });
         m.addSeparator();
-        m.addItem("Ver dos bancos juntos (A+B / C+D)", true, dual, [safe] { if (safe != nullptr) safe->showDual(! safe->dual); });
+        m.addItem("Juntar bancos", true, dual, [safe] { if (safe != nullptr) safe->showDual(! safe->dual); });
+        m.addItem(juce::String::fromUTF8("Ocultar edici\xc3\xb3n"), true, compact, [safe] { if (safe != nullptr) safe->showCompact(! safe->compact); });
         m.addItem("Deshacer", proc.canUndo(), false, [safe] { if (safe != nullptr) safe->undo(false); });
         m.addItem("Rehacer", proc.canRedo(), false, [safe] { if (safe != nullptr) safe->undo(true); });
         m.addSeparator();
