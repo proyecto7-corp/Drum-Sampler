@@ -50,6 +50,39 @@ inline void removeRecent(const juce::File& f)
 }
 inline void clearRecents() { writeLines("recientes.txt", {}); }
 
+// --- Preset Default: el que se abre en cada instancia nueva ---
+inline juce::File defaultPreset()
+{
+    const auto lines = readLines("default.txt");
+    if (! lines.isEmpty())
+    {
+        if (lines[0] == "-") return {};
+        if (juce::File::isAbsolutePath(lines[0]) && juce::File(lines[0]).existsAsFile()) return juce::File(lines[0]);
+    }
+    const auto named = presetsDir().getChildFile("Artistas").getChildFile(juce::String("Default") + presetExt);
+    return named.existsAsFile() ? named : juce::File();
+}
+inline void setDefaultPreset(const juce::File& f)
+{
+    writeLines("default.txt", juce::StringArray(f == juce::File() ? juce::String("-") : f.getFullPathName()));
+}
+
+// --- Colores: nueve fijos (teclas 1-9) mas los que agregue el usuario ---
+static const juce::uint32 padColours[9] = { 0xffe4636f, 0xffee8a4a, 0xffe8c04a, 0xff86c95a, 0xff3ccfa8,
+                                            0xff46b4e6, 0xff6b86f0, 0xffa676e8, 0xffe56fb4 };
+inline juce::Array<juce::uint32> customColours()
+{
+    juce::Array<juce::uint32> list;
+    for (const auto& line : readLines("colores.txt")) list.addIfNotAlreadyThere((juce::uint32) line.getHexValue32());
+    return list;
+}
+inline void saveCustomColours(const juce::Array<juce::uint32>& list)
+{
+    juce::StringArray lines;
+    for (auto c : list) lines.add(juce::String::toHexString((int) c));
+    writeLines("colores.txt", lines);
+}
+
 // --- Carpetas: las de "Presets" mas las agregadas; "quitar" solo las saca de la lista ---
 inline juce::Array<juce::File> folders()
 {
@@ -113,21 +146,47 @@ enum ActionId
     actClear = 9, actUndo, actRedo, actSave, actLoad, actRename, actPlay, actPrevPad, actNextPad,
     actForma, actEfectos, actHumanizar, actBankA, actBankB, actBankC, actBankD, actDual,
     actName, actColour, actLearn, actReverse, actGate, actMono, actInvert, actCurve, actAdd, actRemove,
-    numActions
+    actColor1, actNoColour = actColor1 + 9, actPad1, numActions = actPad1 + 16
 };
 static const Action actions[numActions] = {
-    { "capa1", "Tocar muestra 1", "1" }, { "capa2", "Tocar muestra 2", "2" }, { "capa3", "Tocar muestra 3", "3" },
-    { "capa4", "Tocar muestra 4", "4" }, { "capa5", "Tocar muestra 5", "5" }, { "capa6", "Tocar muestra 6", "6" },
-    { "capa7", "Tocar muestra 7", "7" }, { "capa8", "Tocar muestra 8", "8" }, { "capa9", "Tocar muestra 9", "9" },
+    { "capa1", "Tocar muestra 1", "" }, { "capa2", "Tocar muestra 2", "" }, { "capa3", "Tocar muestra 3", "" },
+    { "capa4", "Tocar muestra 4", "" }, { "capa5", "Tocar muestra 5", "" }, { "capa6", "Tocar muestra 6", "" },
+    { "capa7", "Tocar muestra 7", "" }, { "capa8", "Tocar muestra 8", "" }, { "capa9", "Tocar muestra 9", "" },
     { "vaciar", "Vaciar pad", "delete" }, { "deshacer", "Deshacer", "ctrl + Z" }, { "rehacer", "Rehacer", "ctrl + Y" },
-    { "guardar", "Guardar preset", "" }, { "cargar", "Cargar preset", "" }, { "renombrar", "Renombrar automaticamente", "" },
+    { "guardar", "Guardar preset", "" }, { "cargar", "Cargar preset", "" }, { "renombrar", "Renombrar", "" },
     { "tocar", "Tocar el pad", "" }, { "anterior", "Pad anterior", "" }, { "siguiente", "Pad siguiente", "" },
     { "forma", "Ver Forma", "" }, { "efectos", "Ver Efectos", "" }, { "humanizar", "Ver Humanizar", "" },
     { "bancoa", "Banco A", "" }, { "bancob", "Banco B", "" }, { "bancoc", "Banco C", "" }, { "bancod", "Banco D", "" },
     { "dosbancos", "Ver dos bancos", "" }, { "nombre", "Escribir nombre del pad", "" }, { "color", "Color del pad", "" },
     { "midi", "Detectar MIDI", "" }, { "reverse", "Reverse", "" }, { "gate", "Gate", "" }, { "mono", "Mono", "" },
     { "fase", "Invertir fase", "" }, { "curva", "Restablecer curva", "" }, { "agregar", "Agregar muestra", "" },
-    { "quitar", "Quitar capa", "" }
+    { "quitar", "Quitar capa", "" },
+    { "color1", "Color 1", "1" },
+    { "color2", "Color 2", "2" },
+    { "color3", "Color 3", "3" },
+    { "color4", "Color 4", "4" },
+    { "color5", "Color 5", "5" },
+    { "color6", "Color 6", "6" },
+    { "color7", "Color 7", "7" },
+    { "color8", "Color 8", "8" },
+    { "color9", "Color 9", "9" },
+    { "color0", "Sin color", "0" },
+    { "pad1", "Tocar Pad 1", "" },
+    { "pad2", "Tocar Pad 2", "" },
+    { "pad3", "Tocar Pad 3", "" },
+    { "pad4", "Tocar Pad 4", "" },
+    { "pad5", "Tocar Pad 5", "" },
+    { "pad6", "Tocar Pad 6", "" },
+    { "pad7", "Tocar Pad 7", "" },
+    { "pad8", "Tocar Pad 8", "" },
+    { "pad9", "Tocar Pad 9", "" },
+    { "pad10", "Tocar Pad 10", "" },
+    { "pad11", "Tocar Pad 11", "" },
+    { "pad12", "Tocar Pad 12", "" },
+    { "pad13", "Tocar Pad 13", "" },
+    { "pad14", "Tocar Pad 14", "" },
+    { "pad15", "Tocar Pad 15", "" },
+    { "pad16", "Tocar Pad 16", "" }
 };
 
 inline juce::KeyPress defaultKey(int a)
@@ -157,14 +216,23 @@ struct Shortcuts
     void load()
     {
         reset();
-        for (const auto& line : readLines("atajos.txt"))
+        const auto lines = readLines("atajos.txt");
+        bool recent = lines.isEmpty();   // los archivos anteriores no tenian los colores
+        for (const auto& line : lines) recent = recent || line.startsWith("color1=");
+        bool stored[numActions] {};
+        for (const auto& line : lines)
             for (int i = 0; i < numActions; ++i)
                 if (line.upToFirstOccurrenceOf("=", false, false) == actions[i].id)
                 {
                     const auto parts = juce::StringArray::fromTokens(line.fromFirstOccurrenceOf("=", false, false), " ", "");
-                    keys[i] = parts.size() == 2 && parts[0].getIntValue() != 0
-                            ? juce::KeyPress(parts[0].getIntValue(), juce::ModifierKeys(parts[1].getIntValue()), 0) : juce::KeyPress();
+                    const int code = parts.size() == 2 ? parts[0].getIntValue() : 0;
+                    if (! recent && i < 9 && code == '1' + i) continue;   // los numeros pasan a ser colores
+                    keys[i] = code != 0 ? juce::KeyPress(code, juce::ModifierKeys(parts[1].getIntValue()), 0) : juce::KeyPress();
+                    stored[i] = true;
                 }
+        for (int i = 0; i < numActions; ++i)   // una tecla elegida por el usuario gana a la de fabrica
+            for (int k = 0; ! stored[i] && k < numActions; ++k)
+                if (stored[k] && sameKey(keys[k], keys[i])) keys[i] = {};
     }
     void save() const
     {
@@ -183,12 +251,15 @@ struct Shortcuts
     int find(const juce::KeyPress& k) const
     {
         for (int i = 0; i < numActions; ++i) if (sameKey(keys[i], k)) return i;
-        // equivalentes de fabrica: teclado numerico, Retroceso y Ctrl+Shift+Z
+        // equivalentes de fabrica: teclado numerico, Retroceso, Ctrl+Shift+Z y numeros con Shift o Ctrl
         const int code = k.getKeyCode();
         const bool plain = ! k.getModifiers().isAnyModifierKeyDown();
         const auto isDefault = [this](int a) { return sameKey(keys[a], defaultKey(a)); };
-        for (int i = 0; i < 9; ++i)
-            if (plain && code == juce::KeyPress::numberPad1 + i && isDefault(i)) return i;
+        for (int n = 0; n <= 9; ++n)
+        {
+            const int a = n == 0 ? (int) actNoColour : actColor1 + n - 1;
+            if ((code == juce::KeyPress::numberPad0 + n || code == '0' + n) && isDefault(a)) return a;
+        }
         if (plain && code == juce::KeyPress::backspaceKey && isDefault(actClear)) return actClear;
         if (sameKey(k, juce::KeyPress('Z', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0))
             && isDefault(actRedo)) return actRedo;

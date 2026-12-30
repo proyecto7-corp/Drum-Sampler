@@ -92,7 +92,7 @@ Después reescanea los plugins en tu DAW.
 - Con varios efectos elegidos, un clic sobre uno de ellos los apaga o enciende a la vez.
 - **Tab** mientras renombras o eliges color pasa al pad siguiente (Shift + Tab, al anterior).
 - Varios pads pueden tener la **misma nota MIDI**: suenan juntos.
-- **Ajustes** (el engranaje, o clic en "Sample Drum"): skins, Midi, atajos, renombrar, dos bancos, deshacer y número de compilación.
+- **Ajustes** (clic derecho en "Sample Drum"): skins, Midi, atajos, renombrar, dos bancos, deshacer y número de compilación.
 
 ## Choke y escucha de capas
 
@@ -117,14 +117,17 @@ Después reescanea los plugins en tu DAW.
   se ajustan los decimales. El paneo va de L10 a R10, con C en el centro.
 - En las muestras, **Ctrl + clic** restablece el valor.
 
-## Presets, mapeo y atajos
+## Presets, colores, mapeo y atajos
 
-- **Guardar** (arriba): guarda el kit completo en `Documentos/Sample Drum/Presets`. El nombre del preset sale arriba.
-- **Cargar**: usados recientemente, tus carpetas (empieza con "Artistas"), crear, agregar, quitar de la lista o eliminar carpetas y presets.
+- **Guardar** (icono de disquete): nombre, carpeta (o una nueva) y cuál es el preset **Default**, el que se abre en cada instancia nueva. "Solo Default" lo cambia sin guardar.
+- **Cargar** (icono de carpeta): presets usados, "Recientes" para quitarlos de la lista, tus carpetas y la carpeta de presets en el explorador.
 - El preset recuerda dónde están las muestras, no las copia: si mueves o borras los archivos, no sonarán.
-- **Ajustes > Midi**: guardar tu mapeo (se usa en proyectos nuevos y al cargar presets), aplicarlo o restablecer el de fábrica.
-- **Ajustes > Atajos**: clic en una función y pulsa la tecla o combinación. La ventana del plugin debe tener el foco, y algunas teclas se las puede quedar el DAW.
-- **Renombrar automáticamente**: nombra los pads de A, B, C y D según su primera muestra (Kick, Snare, Hat Closed, Conga Lo...).
+- **Teclas 1 a 9** pintan los pads elegidos (también con el teclado numérico); **0** quita el color.
+- En "Cambiar color" están los mismos nueve colores; **+** agrega el actual y clic derecho elimina los agregados.
+- **Ctrl + arrastrar** un pad lo duplica en otro (conserva la nota MIDI del destino). Shift + arrastrar selecciona varios.
+- **Ajustes > Midi**: guardar, aplicar o restablecer tu mapeo.
+- **Ajustes > Atajos**: colores, Pad 1 a 16 y las demás funciones. "Tocar muestra 1 a 9" ya no tiene tecla de fábrica.
+- **Renombrar**: nombra los pads de A, B, C y D según su primera muestra.
 
 ## Limitaciones de esta versión
 

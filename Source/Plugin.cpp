@@ -291,6 +291,13 @@ public:
     {
         formats.registerBasicFormats();
         for (int i = 0; i < numPads; ++i) pads[i].note = firstNote + i;
+        const auto start = lib::defaultPreset();   // las instancias nuevas abren el preset Default
+        juce::MemoryBlock data;
+        if (start != juce::File() && start.loadFileAsData(data))
+        {
+            applyState(data.getData(), (int) data.getSize());
+            if (getXmlFromBinary(data.getData(), (int) data.getSize()) != nullptr) presetName = start.getFileNameWithoutExtension();
+        }
         applyMidiMap();   // las instancias nuevas usan el mapeo guardado
     }
 
@@ -398,6 +405,7 @@ public:
             return;
         }
         if (now.state == current.state) return;
+        if (current.state.isEmpty()) { current = now; return; }   // el primer estado no es un paso
         past.push_back(current);
         if (past.size() > 100) past.erase(past.begin());
         future.clear();
@@ -533,6 +541,29 @@ public:
             x.next = y.next = 0; x.last = y.last = -1;
             fx[a].reset(); fx[b].reset();
         }
+        changed.sendChangeMessage();
+    }
+    // Duplica el pad con muestras y ajustes. El destino conserva su nota MIDI.
+    void copyPad(int from, int to)
+    {
+        if (from == to || from < 0 || to < 0 || from >= numPads || to >= numPads) return;
+        {
+            const juce::SpinLock::ScopedLockType sl(lock);
+            for (auto& v : voices) if (v.pad == to) v.stop();
+            auto &x = pads[from], &y = pads[to];
+            for (int k = 0; k < numSettings; ++k) y.v[k] = x.v[k].load();
+            for (int i = 0; i < juce::jmax(x.numLayers, y.numLayers); ++i)
+            {
+                if (i < x.numLayers) y.layers[i].copyFrom(x.layers[i]); else y.layers[i].sample = nullptr;
+            }
+            y.numLayers = x.numLayers;
+            y.env = x.env;
+            y.name = x.name;
+            y.colour = x.colour.load();
+            y.next = 0; y.last = -1;
+            fx[to].reset();
+        }
+        purge();
         changed.sendChangeMessage();
     }
     // --- Copiar y pegar ajustes (no copia las muestras) ---
