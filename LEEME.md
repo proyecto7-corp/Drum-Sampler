@@ -126,7 +126,7 @@ Después reescanea los plugins en tu DAW.
 - En "Cambiar color" están los mismos nueve colores; **+** agrega el actual y clic derecho elimina los agregados.
 - **Ctrl + arrastrar** un pad lo duplica en otro (conserva la nota MIDI del destino). Shift + arrastrar selecciona varios.
 - **Ajustes > Midi**: guardar, aplicar o restablecer tu mapeo.
-- **Ajustes > Atajos**: colores, Pad 1 a 16 y las demás funciones. "Tocar muestra 1 a 9" ya no tiene tecla de fábrica.
+- **Ajustes > Atajos**: colores, Pad 1 a 16 y las demás funciones. "Tocar muestra 1 a 16" no tiene tecla de fábrica.
 - **Renombrar**: nombra los pads de A, B, C y D según su primera muestra.
 
 ## Limitaciones de esta versión

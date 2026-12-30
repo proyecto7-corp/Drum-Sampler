@@ -146,7 +146,7 @@ enum ActionId
     actClear = 9, actUndo, actRedo, actSave, actLoad, actRename, actPlay, actPrevPad, actNextPad,
     actForma, actEfectos, actHumanizar, actBankA, actBankB, actBankC, actBankD, actDual,
     actName, actColour, actLearn, actReverse, actGate, actMono, actInvert, actCurve, actAdd, actRemove,
-    actColor1, actNoColour = actColor1 + 9, actPad1, numActions = actPad1 + 16
+    actColor1, actNoColour = actColor1 + 9, actPad1, actLayer10 = actPad1 + 16, numActions = actLayer10 + 7
 };
 static const Action actions[numActions] = {
     { "capa1", "Tocar muestra 1", "" }, { "capa2", "Tocar muestra 2", "" }, { "capa3", "Tocar muestra 3", "" },
@@ -157,7 +157,7 @@ static const Action actions[numActions] = {
     { "tocar", "Tocar el pad", "" }, { "anterior", "Pad anterior", "" }, { "siguiente", "Pad siguiente", "" },
     { "forma", "Ver Forma", "" }, { "efectos", "Ver Efectos", "" }, { "humanizar", "Ver Humanizar", "" },
     { "bancoa", "Banco A", "" }, { "bancob", "Banco B", "" }, { "bancoc", "Banco C", "" }, { "bancod", "Banco D", "" },
-    { "dosbancos", "Ver dos bancos", "" }, { "nombre", "Escribir nombre del pad", "" }, { "color", "Color del pad", "" },
+    { "dosbancos", "Ver dos bancos", "" }, { "nombre", "Nombrar", "" }, { "color", "Color del pad", "" },
     { "midi", "Detectar MIDI", "" }, { "reverse", "Reverse", "" }, { "gate", "Gate", "" }, { "mono", "Mono", "" },
     { "fase", "Invertir fase", "" }, { "curva", "Restablecer curva", "" }, { "agregar", "Agregar muestra", "" },
     { "quitar", "Quitar capa", "" },
@@ -186,7 +186,14 @@ static const Action actions[numActions] = {
     { "pad13", "Tocar Pad 13", "" },
     { "pad14", "Tocar Pad 14", "" },
     { "pad15", "Tocar Pad 15", "" },
-    { "pad16", "Tocar Pad 16", "" }
+    { "pad16", "Tocar Pad 16", "" },
+    { "capa10", "Tocar muestra 10", "" },
+    { "capa11", "Tocar muestra 11", "" },
+    { "capa12", "Tocar muestra 12", "" },
+    { "capa13", "Tocar muestra 13", "" },
+    { "capa14", "Tocar muestra 14", "" },
+    { "capa15", "Tocar muestra 15", "" },
+    { "capa16", "Tocar muestra 16", "" }
 };
 
 inline juce::KeyPress defaultKey(int a)

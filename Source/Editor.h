@@ -126,6 +126,14 @@ struct MenuSlider : public juce::Slider
 {
     std::function<void()> onMenu;
     double coarse = 0;   // salto al arrastrar; con Shift se ajustan los decimales. 0: sin saltos
+    bool rightText = false;   // el valor pegado a la derecha
+    void lookAndFeelChanged() override
+    {
+        juce::Slider::lookAndFeelChanged();
+        for (auto* child : getChildren())
+            if (auto* label = dynamic_cast<juce::Label*>(child); label != nullptr && rightText)
+                label->setJustificationType(juce::Justification::centredRight);
+    }
     double snapValue(double value, DragMode mode) override
     {
         if (coarse <= 0 || mode == notDragging || juce::ModifierKeys::currentModifiers.isShiftDown()) return value;
@@ -1149,7 +1157,12 @@ struct ShortcutPanel : public juce::Component
     ShortcutPanel(lib::Shortcuts& s, std::function<void()> rename, std::function<void()> close) : shortcuts(s), onClose(close)
     {
         autoName.onClick = [this, rename] { rename(); autoName.setButtonText("Listo: pads renombrados"); };
-        const auto row = [](int i) { const int extras = lib::numActions - lib::actColor1; return i >= lib::actColor1 ? i - lib::actColor1 : i + extras; };   // colores y pads primero
+        std::vector<int> order;   // colores, pads, muestras 1-16, nombres y el resto
+        const auto range = [&order](int first, int count) { for (int k = 0; k < count; ++k) order.push_back(first + k); };
+        range(lib::actColor1, 10); range(lib::actPad1, 16); range(lib::actLayer1, 9); range(lib::actLayer10, 7);
+        order.push_back(lib::actName); order.push_back(lib::actRename);
+        for (int i = lib::actClear; i < lib::actColor1; ++i) if (i != lib::actName && i != lib::actRename) order.push_back(i);
+        const auto row = [order](int i) { return (int) (std::find(order.begin(), order.end(), i) - order.begin()); };
         restore.onClick = [this] { shortcuts.reset(); shortcuts.save(); listening = -1; refresh(); };
         done.onClick = close;
         for (auto* b : { &autoName, &restore, &done }) { b->setWantsKeyboardFocus(false); addAndMakeVisible(b); }
@@ -1233,7 +1246,7 @@ struct ShortcutPanel : public juce::Component
     juce::Viewport view;
     juce::OwnedArray<juce::Label> names;
     juce::OwnedArray<juce::TextButton> keys, clears;
-    juce::TextButton autoName { "Renombrar todos los pads" }, restore { "Atajos de fabrica" }, done { "Cerrar" };
+    juce::TextButton autoName { "Renombrar" }, restore { "Atajos de fabrica" }, done { "Cerrar" };
 };
 
 class Editor : public juce::AudioProcessorEditor,
@@ -1280,24 +1293,21 @@ public:
                 if ((multi & bit(padOf(i))) == 0) select(padOf(i));
                 juce::PopupMenu m;
                 const juce::Component::SafePointer<Editor> safe(this);
-                const int n = countOf(targets());
-                const auto all = n > 1 ? " (" + juce::String(n) + " pads)" : juce::String();
-                m.addItem("Renombrar" + all, [safe]
+                m.addItem("Nombre", [safe]
                 {
                     juce::MessageManager::callAsync([safe] { if (safe != nullptr) safe->padName.showEditor(); });
                 });
-                m.addItem("Cambiar color" + all, [safe]
+                m.addItem("Color", [safe]
                 {
                     juce::MessageManager::callAsync([safe] { if (safe != nullptr) safe->openPicker(); });
                 });
-                m.addSubMenu("Nota MIDI" + all, noteMenu());
-                m.addItem("Agregar muestras...", [this] { browse(); });
+                m.addSubMenu("Nota Midi", noteMenu());
+                m.addItem("Agregar Muestra", [this] { browse(); });
+                m.addItem("Vaciar Pad", [this] { clearTargets(); });
                 m.addSeparator();
                 m.addItem("Copiar todos los ajustes", [this] { copyAll(); });
                 m.addItem("Copiar solo los efectos", [this] { copyEffects(); });
                 addPaste(m);
-                m.addSeparator();
-                m.addItem("Vaciar" + (n > 1 ? all : juce::String(" pad")), [this] { clearTargets(); });
                 m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(grid[i]));
             };
             grid[i].onPress = [this] { exporting = false; dragSource = -1; };
@@ -1468,7 +1478,8 @@ public:
         wave.onEdit = [this] { mirror(); wave.repaint(); graph.repaint(); };
 
         master.setSliderStyle(juce::Slider::LinearHorizontal);
-        master.setTextBoxStyle(juce::Slider::TextBoxRight, false, 80, 22);
+        master.rightText = true;
+        master.setTextBoxStyle(juce::Slider::TextBoxRight, false, 72, 22);
         for (auto* s : { &layerVol, &layerPan, &layerPitch })
         {
             s->setSliderStyle(juce::Slider::LinearHorizontal);
@@ -1534,6 +1545,7 @@ public:
         const int a = shortcuts.find(key);
         if (a < 0) return false;
         if (a < 9) heldCode[a] = key.getKeyCode();
+        if (a >= lib::actLayer10 && a < lib::actLayer10 + 7) heldCode[9 + a - lib::actLayer10] = key.getKeyCode();
         if (a >= lib::actPad1 && a < lib::actPad1 + 16) heldPadCode[a - lib::actPad1] = key.getKeyCode();
         return runAction(a);
     }
@@ -1541,6 +1553,7 @@ public:
     {
         const auto press = [](juce::Button& b) { if (b.isEnabled() && b.onClick) b.onClick(); };
         if (a >= lib::actLayer1 && a < 9) return playDigit(a);
+        if (a >= lib::actLayer10 && a < lib::actLayer10 + 7) return playDigit(9 + a - lib::actLayer10);
         if (a >= lib::actColor1 && a <= lib::actNoColour)
         {
             applyColour(a == lib::actNoColour ? 0u : lib::padColours[a - lib::actColor1], targets());
@@ -1645,19 +1658,19 @@ public:
     {
         const int x = extra();
         g.fillAll(ui::bg);
-        ui::panel(g, { 12, 10, 976 + x, 48 });
+        ui::panel(g, { 12, 12, 976 + x, 44 });
         g.setFont(ui::font(21.0f, true));
         g.setColour(ui::text);
-        g.drawText("Sample", 24, 10, 80, 48, juce::Justification::centredLeft);
+        g.drawText("Sample", 32, 10, 80, 48, juce::Justification::centredLeft);
         g.setColour(ui::accent);
-        g.drawText("Drum", 102, 10, 60, 48, juce::Justification::centredLeft);
+        g.drawText("Drum", 110, 10, 60, 48, juce::Justification::centredLeft);
         g.setColour(ui::dim);
         g.setFont(ui::font(12.0f));
-        g.drawText("MASTER", 700 + x, 10, 60, 48, juce::Justification::centredRight);
+        g.drawText("MASTER", 737 + x, 10, 60, 48, juce::Justification::centredRight);
         g.setFont(ui::font(15.0f, true));
         g.setColour(ui::accent);
         g.drawFittedText((proc.presetName.isNotEmpty() ? proc.presetName : juce::String("Default")).toUpperCase(),
-                         { 436 + x, 14, 176, 40 }, juce::Justification::centred, 2, 1.0f);
+                         { 440 + x, 14, 212, 40 }, juce::Justification::centred, 2, 1.0f);
 
         ui::panel(g, { 12, 500, 420 + x, 228 });
         g.addTransform(juce::AffineTransform::translation((float) x, 0.0f));   // columna derecha
@@ -1687,15 +1700,15 @@ public:
         const int x = extra();
         const auto place = [x](juce::Component& c, int left, int top, int w, int h) { c.setBounds(left + x, top, w, h); };
         // A B C D alineados con el borde derecho de los pads
-        for (int i = 0; i < 4; ++i) place(banks[i], 273 + i * 40, 20, 36, 28);
-        place(savePresetButton, 620, 20, 32, 28);
-        place(loadPresetButton, 656, 20, 32, 28);
+        for (int i = 0; i < 4; ++i) place(banks[i], 276 + i * 40, 20, 36, 28);
+        place(savePresetButton, 660, 20, 32, 28);
+        place(loadPresetButton, 696, 20, 32, 28);
         if (shortcutPanel != nullptr) shortcutPanel->setBounds(getLocalBounds());
-        place(master, 766, 20, 210, 28);
+        place(master, 803, 20, 170, 28);   // el valor termina a 20 px del borde, como "Sample"
         for (int i = 0; i < numCells; ++i)   // pad 1 abajo a la izquierda, estilo MPC
-            grid[i].setBounds(12 + (i / padsPerBank) * 420 + (i % 4) * 105, 68 + (3 - (i % padsPerBank) / 4) * 105, 105, 105);
+            grid[i].setBounds(9 + (i / padsPerBank) * 428 + (i % 4) * 107, 65 + (3 - (i % padsPerBank) / 4) * 107, 105, 105);
 
-        for (int i = 0; i < quick.size(); ++i) quick[i]->setBounds(20 + x / 2 + i * 101, 508, 100, 116);
+        for (int i = 0; i < quick.size(); ++i) quick[i]->setBounds(22 + x / 2 + i * 100, 508, 100, 116);
         padName.setBounds(62 + x / 2, 638, 320, 32);
         // cuatro botones centrados bajo el nombre
         colourButton.setBounds(138 + x / 2, 680, 36, 34);
@@ -1703,11 +1716,11 @@ public:
         noteButton.setBounds(226 + x / 2, 680, 36, 34);
         output.setBounds(270 + x / 2, 680, 36, 34);
 
-        place(mode, 456, 78, 130, 28);
-        place(flat, 872, 78, 32, 28);
-        place(add, 908, 78, 32, 28);
-        place(remove, 944, 78, 32, 28);
-        for (int i = 0; i < maxLayers; ++i) place(chips[i], 456 + i * 32, 114, 30, 24);
+        place(mode, 456, 80, 130, 28);
+        place(flat, 872, 80, 32, 28);
+        place(add, 908, 80, 32, 28);
+        place(remove, 944, 80, 32, 28);
+        for (int i = 0; i < maxLayers; ++i) place(chips[i], 456 + (i * 522) / maxLayers, 114, ((i + 1) * 522) / maxLayers - (i * 522) / maxLayers - 2, 24);
         place(wave, 456, 146, 520, 156);
         place(velocity, 486, 340, 351, 26);
         place(split, 904, 340, 72, 26);
@@ -1717,11 +1730,11 @@ public:
         place(layerPitch, 726, 308, 102, 26);
         place(mono, 836, 308, 62, 26);
         place(invert, 904, 308, 72, 26);
-        place(reverse, 808, 602, 160, 32);
-        place(gate, 808, 646, 160, 32);
+        place(reverse, 756, 606, 180, 32);   // en espejo con Attack y Decay
+        place(gate, 756, 650, 180, 32);
 
         for (int i = 0; i < 3; ++i) place(tabs[i], 456 + i * 174, 398, 172, 30);
-        for (int i = 0; i < 5; ++i) place(fxTabs[fxOrder(i)], 456 + i * 104, 436, 102, 26);
+        for (int i = 0; i < 5; ++i) place(fxTabs[fxOrder(i)], 456 + (i * 522) / 5, 436, ((i + 1) * 522) / 5 - (i * 522) / 5 - 2, 26);
         layoutLower();
     }
 
@@ -1754,7 +1767,7 @@ private:
     juce::uint32 baseColour = 0;
 
     static juce::uint64 bit(int pad) { return juce::uint64(1) << pad; }
-    int extra() const { return dual ? 420 : 0; }
+    int extra() const { return dual ? 428 : 0; }   // cuatro columnas de pads mas
     int shownCells() const { return dual ? numCells : padsPerBank; }
     int padOf(int cell) const { return (dual ? bank & ~1 : bank) * padsPerBank + cell; }
     void sync()
@@ -1921,7 +1934,7 @@ private:
     }
     bool keyStateChanged(bool) override
     {
-        for (int i = 0; i < 9; ++i)
+        for (int i = 0; i < maxLayers; ++i)
             if (heldCode[i] == 0 || ! juce::KeyPress::isKeyCurrentlyDown(heldCode[i]))
                 heldDigits &= ~(1u << i);
         for (int i = 0; i < 16; ++i)
@@ -2238,7 +2251,7 @@ private:
                    output { ui::IconButton::Output, "Salida" },
                    savePresetButton { ui::IconButton::Save, "Guardar preset" }, loadPresetButton { ui::IconButton::Load, "Cargar preset" };
     lib::Shortcuts shortcuts;
-    int heldCode[9] {}, heldPadCode[16] {};
+    int heldCode[maxLayers] {}, heldPadCode[16] {};
     juce::uint32 heldPads = 0;
     std::unique_ptr<ShortcutPanel> shortcutPanel;
     std::unique_ptr<juce::AlertWindow> dialog;
@@ -2392,7 +2405,14 @@ private:
         if (over < 0 || padOf(over) == source) { bank = selected / padsPerBank; refresh(); return; }
         const int destination = padOf(over);
         mirror();
-        if (grid[cell].copying) { proc.commit(); proc.copyPad(source, destination); }
+        if (grid[cell].copying)
+        {
+            proc.commit();
+            proc.copyPad(source, destination);
+            // sin color propio, el tono depende de la posicion: la copia se queda con el que se veia
+            if (proc.pads[source].colour.load() == 0 && ui::defaultColour(source) != ui::defaultColour(destination))
+                proc.pads[destination].colour = ui::defaultColour(source).getARGB();
+        }
         else proc.swapPads(source, destination);
         layer = 0;
         multi = 0;
@@ -2489,7 +2509,7 @@ private:
             r = r.withSizeKeepingCentre(w * group.size(), r.getHeight());
             for (auto* k : group) k->setBounds(r.removeFromLeft(w));
         };
-        row(pages[0], { 472, 584, 208, 120 });
+        row(pages[0], { 482, 584, 208, 120 });
         row(pages[1], { 456, 480, 520, 130 });
         for (auto& group : effects) row(group, { 456, 622, 520, 100 });
         for (auto* group : { &pages[0], &pages[1], &effects[0], &effects[1], &effects[2], &effects[3], &effects[4] })
